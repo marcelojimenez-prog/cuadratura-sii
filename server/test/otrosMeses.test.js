@@ -71,3 +71,24 @@ test('nota de crédito de septiembre en blanco en las tablas de octubre y acepta
   // 36528 está en el SII en septiembre: se va a septiembre. 36700 no está en el SII: sigue avisándose aquí.
   assert.deepEqual(oct.map((d) => d.folio), [36700]);
 });
+
+test('respuesta de Correo\Resultados: se usa si el agente no tiene respuesta final', async () => {
+  const { elegirEnvio, respuestaEnvio } = await import('../lib/cuadratura/motor.js');
+  const res = { origen: 'resultado', track_id: '9', estado_sii: 'EPR', detalle_sii: 'Aceptado con reparos', respuesta: 'aceptado' };
+  assert.equal(respuestaEnvio(res), 'aceptado');
+  assert.equal(elegirEnvio(undefined, res), res);
+  const pendiente = { track_id: '9', estado_sii: '', emitido_en: '2026-11-02' };
+  assert.equal(elegirEnvio(pendiente, res).respuesta, 'aceptado');
+  assert.equal(elegirEnvio(pendiente, res).emitido_en, '2026-11-02');
+  const final = { track_id: '8', estado_sii: 'RCT' };
+  assert.equal(elegirEnvio(final, res), final);
+});
+
+test('estado consultado al SII (QueryEstDte) a estado interno', async () => {
+  const { estadoDesdeQuery } = await import('../lib/sii/estadoDte.js');
+  assert.equal(estadoDesdeQuery('DOK', 'DTE Recibido').estado, 'ACEPTADO');
+  assert.equal(estadoDesdeQuery('MMC').estado, 'ACEPTADO');
+  assert.equal(estadoDesdeQuery('FAU', 'DTE No Recibido').estado, 'NO_RECIBIDO');
+  assert.equal(estadoDesdeQuery('ANC').estado, 'ANULADO');
+  assert.equal(estadoDesdeQuery('DNK').estado, 'REPARO');
+});

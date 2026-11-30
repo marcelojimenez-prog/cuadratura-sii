@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import forge from 'node-forge';
 
-const HOSTS = { produccion: 'palena.sii.cl', certificacion: 'maullin.sii.cl' };
+export const HOSTS = { produccion: 'palena.sii.cl', certificacion: 'maullin.sii.cl' };
 const USER_AGENT = 'Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)';
 const TIMEOUT_MS = 30000;
 
@@ -19,11 +19,11 @@ export class ErrorSii extends Error {
   }
 }
 
-const desescapar = (s) =>
+export const desescapar = (s) =>
   s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-const tag = (xml, t) => new RegExp(`<(?:\\w+:)?${t}>([^<]*)</(?:\\w+:)?${t}>`).exec(xml)?.[1]?.trim() ?? null;
+export const tag = (xml, t) => new RegExp(`<(?:\\w+:)?${t}>([^<]*)</(?:\\w+:)?${t}>`).exec(xml)?.[1]?.trim() ?? null;
 
-async function soap(host, servicio, cuerpo) {
+export async function soap(host, servicio, cuerpo) {
   const sobre =
     '<?xml version="1.0" encoding="UTF-8"?>' +
     '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>' +

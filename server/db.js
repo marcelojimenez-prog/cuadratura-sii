@@ -245,6 +245,24 @@ CREATE TABLE IF NOT EXISTS envios_sii (
   PRIMARY KEY (rut_emisor, tipo_sii, folio)
 );
 
+-- Respuestas del SII a cada envío (archivos resultado_<tipo>_<folio>_<trackid>.xml de procesos\Correo\Resultados,
+-- que Sisgen guarda en la casa matriz). Un documento reenviado tiene una fila por cada Track ID: es su historial.
+CREATE TABLE IF NOT EXISTS resultados_envio (
+  rut_emisor   TEXT NOT NULL,
+  tipo_sii     INTEGER NOT NULL,
+  folio        INTEGER NOT NULL,
+  track_id     TEXT NOT NULL,
+  recibido_en  TEXT,                        -- recepción en el SII (aaaa-mm-dd hh:mm:ss)
+  estado       TEXT,                        -- p. ej. "EPR - Envio Procesado"
+  informados   INTEGER,
+  aceptados    INTEGER,
+  rechazados   INTEGER,
+  reparos      INTEGER,
+  archivo      TEXT,
+  importado_en TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (rut_emisor, tipo_sii, folio, track_id)
+);
+
 -- Archivo de XML de documentos subidos por el agente (en línea e historial desde 2001): permite
 -- descargar XML/PDF de cualquier documento sin acceso a la sucursal. El XML va comprimido en disco
 -- (carpeta xml junto a la base); aquí quedan los datos para buscarlo.
@@ -644,9 +662,38 @@ export function blancosSinRespaldo(sucursalId, limite = 200) {
 
 export function enviosSii(rut, periodo) {
   const filas = getDb()
-    .prepare("SELECT tipo_sii, folio, track_id, estado_envio, estado_sii, detalle_sii FROM envios_sii WHERE rut_emisor = ? AND fecha LIKE ? || '%'")
+    .prepare("SELECT tipo_sii, folio, emitido_en, enviado_en, track_id, estado_envio, estado_sii, detalle_sii, actualizado_en FROM envios_sii WHERE rut_emisor = ? AND fecha LIKE ? || '%'")
     .all(rut, periodo);
   return new Map(filas.map((f) => [`${f.tipo_sii}-${f.folio}`, f]));
+}
+
+/**
+ * Respuestas del SII a los envíos (carpeta Correo\Resultados) de los documentos de Sisgen del periodo.
+ * Por documento: la última respuesta que lo aceptó (un reenvío corrige un rechazo); si ninguna lo aceptó, la última.
+ */
+export function resultadosEnvioPeriodo(rut, periodo) {
+  const filas = getDb().prepare(
+    `SELECT r.tipo_sii, r.folio, r.track_id, r.recibido_en, r.estado, r.aceptados, r.rechazados, r.reparos
+       FROM resultados_envio r
+       JOIN (SELECT DISTINCT tipo_sii, folio FROM docs_sisgen WHERE rut_emisor = ? AND periodo = ?) s
+         ON s.tipo_sii = r.tipo_sii AND s.folio = r.folio
+      WHERE r.rut_emisor = ?
+      ORDER BY (r.aceptados + r.reparos > 0), r.recibido_en`
+  ).all(rut, periodo, rut);
+  const mapa = new Map();
+  for (const f of filas) {
+    const ok = f.aceptados + f.reparos > 0;
+    mapa.set(`${f.tipo_sii}-${f.folio}`, {
+      origen: 'resultado',
+      track_id: f.track_id,
+      enviado_en: f.recibido_en,
+      estado_sii: String(f.estado ?? '').slice(0, 3),
+      detalle_sii: ok ? (f.reparos > 0 ? 'Aceptado con reparos' : 'Aceptado')
+        : f.rechazados > 0 ? 'Rechazado' : String(f.estado ?? '').replace(/^\w{3}\s*-\s*/, ''),
+      respuesta: ok ? 'aceptado' : 'rechazado',
+    });
+  }
+  return mapa;
 }
 
 /**
@@ -745,6 +792,34 @@ export function docsSisgenDeTipo(rut, periodo, tipoSii) {
     .all(rut, periodo, tipoSii);
 }
 
+/**
+ * Documentos de Sisgen del periodo y tipo que hay que consultar uno a uno al SII (QueryEstDte):
+ * los que aún no tienen una respuesta final (aceptado o anulado) de esa consulta.
+ */
+export function docsParaConsultarEstado(rut, periodo, tipoSii) {
+  return getDb()
+    .prepare(
+      `SELECT d.tipo_sii, d.folio, max(d.fecha) AS fecha, max(d.total) AS total, max(d.rut_receptor) AS rut_receptor
+         FROM docs_sisgen d
+         LEFT JOIN docs_sii a ON a.rut_emisor = d.rut_emisor AND a.tipo_sii = d.tipo_sii AND a.folio = d.folio
+        WHERE d.rut_emisor = ? AND d.periodo = ? AND d.tipo_sii = ? AND d.en_blanco = 0
+          AND NOT (a.fuente = 'QUERY_EST_DTE' AND a.estado IN ('ACEPTADO', 'ANULADO'))
+          AND (a.fuente IS NULL OR a.fuente = 'QUERY_EST_DTE')
+        GROUP BY d.tipo_sii, d.folio`
+    )
+    .all(rut, periodo, tipoSii);
+}
+
+/** Un documento de Sisgen (para consultar su estado al SII). */
+export function docSisgen(rut, tipoSii, folio) {
+  return getDb()
+    .prepare(
+      `SELECT tipo_sii, folio, periodo, fecha, total, rut_receptor FROM docs_sisgen
+        WHERE rut_emisor = ? AND tipo_sii = ? AND folio = ? AND en_blanco = 0 ORDER BY periodo DESC LIMIT 1`
+    )
+    .get(rut, tipoSii, folio) ?? null;
+}
+
 /** Boletas del periodo que la API de boletas dejó con algún problema (se vuelven a consultar). */
 export function boletasConProblemaApi(rut, periodo) {
   return getDb()
@@ -794,4 +869,16 @@ export function guardarDocsSii(docs) {
 
 export function hayDatos() {
   return getDb().prepare('SELECT COUNT(*) AS n FROM empresas').get().n > 0;
+}
+
+/** Historial de envío de un documento: traza de Sisgen (envios_sii) y respuestas del SII (resultados_envio). */
+export function historialEnvio(rut, tipo, folio) {
+  const d = getDb();
+  return {
+    traza: d.prepare('SELECT emitido_en, enviado_en, track_id, estado_envio, estado_sii, detalle_sii, actualizado_en FROM envios_sii WHERE rut_emisor = ? AND tipo_sii = ? AND folio = ?')
+      .get(rut, tipo, folio) ?? null,
+    resultados: d.prepare(`SELECT track_id, recibido_en, estado, informados, aceptados, rechazados, reparos
+                             FROM resultados_envio WHERE rut_emisor = ? AND tipo_sii = ? AND folio = ? ORDER BY recibido_en`)
+      .all(rut, tipo, folio).map((r) => ({ ...r })),
+  };
 }

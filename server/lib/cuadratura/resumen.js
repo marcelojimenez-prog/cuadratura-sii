@@ -1,7 +1,7 @@
 // Cuadratura completa y resúmenes por razón social / cliente para las pantallas del portal.
 import {
   docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, resumenSii, sincronizacionSii, foliosExternos, huellaDatos,
-  sucursalesConLectura, ultimoFolioUsado, registradosEnOtroMes, registradosEnSuMes, enBlancoConSiiEnSuMes, enviosSii, respaldosDocumentos,
+  sucursalesConLectura, ultimoFolioUsado, registradosEnOtroMes, registradosEnSuMes, enBlancoConSiiEnSuMes, enviosSii, resultadosEnvioPeriodo, respaldosDocumentos,
 } from '../../db.js';
 import { TIPOS_A_CUADRAR, NOMBRES_SII } from '../sisgen/tipos.js';
 import { alertasVencimiento, marcarFoliosVencidos, marcarDocumentosVencidos } from '../sii/vigenciaCaf.js';
@@ -21,6 +21,7 @@ export function calcularCuadratura(rut, periodo) {
     resumenSii: resumenSii(rut, periodo),
     foliosExternos: foliosExternos(rut, periodo),
     envios: enviosSii(rut, periodo),
+    resultadosEnvio: resultadosEnvioPeriodo(rut, periodo),
     // Con el RCV sincronizado, todo tipo tributario se considera consultado al SII
     ...(sinc ? { tiposConsultados: TIPOS_A_CUADRAR } : {}),
   });

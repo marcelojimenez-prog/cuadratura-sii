@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, pesos, numero, fecha, formatoRut } from '../util.js';
 import { NOMBRES_TIPO } from './tiposDocumento.js';
 
-const POR_PAGINA = 50;
+const POR_PAGINA = 100;
 const urlCompra = (rut, d, formato) =>
   `/api/compra/${encodeURIComponent(rut)}/${encodeURIComponent(d.rutEmisor)}/${d.tipoSii}/${d.folio}/${formato}`;
 
@@ -45,10 +45,10 @@ export default function Compras({ rut, periodo, sucursal }) {
           value={buscar} onChange={(e) => { setBuscar(e.target.value); setPagina(0); }} aria-label="Buscar compra" />
       </div>
       <div className="table-responsive">
-        <table className="table table-sm table-hover align-middle mb-0">
+        <table className="table table-sm table-hover align-middle mb-0 tabla-docs">
           <thead>
             <tr>
-              <th>Fecha</th><th>Tipo</th><th className="text-end">Folio</th><th>Proveedor</th>
+              <th>Fecha</th><th>Tipo</th><th className="text-center">Folio</th><th>Proveedor</th>
               <th className="text-end">Neto</th><th className="text-end">IVA</th><th className="text-end">Total</th><th aria-label="Archivos" />
             </tr>
           </thead>
@@ -57,14 +57,14 @@ export default function Compras({ rut, periodo, sucursal }) {
               <tr key={`${d.rutEmisor}-${d.tipoSii}-${d.folio}`}>
                 <td className="small text-nowrap">{fecha(d.fecha)}</td>
                 <td className="small">{NOMBRES_TIPO[d.tipoSii] ?? `Tipo ${d.tipoSii}`}</td>
-                <td className="tabla-num">{numero(d.folio)}</td>
+                <td className="tabla-num col-folio">{numero(d.folio)}</td>
                 <td className="small">
                   {d.razonSocial ?? '—'}
                   <div className="text-secondary">{formatoRut(d.rutEmisor)}</div>
                 </td>
                 <td className="tabla-num">{pesos(d.neto + d.exento)}</td>
                 <td className="tabla-num">{pesos(d.iva)}</td>
-                <td className="tabla-num fw-semibold">{pesos(d.total)}</td>
+                <td className="tabla-num col-total">{pesos(d.total)}</td>
                 <td className="text-nowrap">
                   <span className="d-inline-flex gap-1">
                     <a className="btn btn-sm py-0 px-2 btn-outline-primary" href={urlCompra(rut, d, 'pdf')} target="_blank" rel="noreferrer">PDF</a>

@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { listarEmpresas } from '../db.js';
 import { calcularCuadratura, estadoEmpresa } from '../lib/cuadratura/resumen.js';
-import { documentoConSucursal, getDb, respaldoDocumento, comprasPeriodo, rutaCompra } from '../db.js';
+import { documentoConSucursal, getDb, respaldoDocumento, comprasPeriodo, rutaCompra, historialEnvio, docSisgen, guardarDocsSii } from '../db.js';
+import { clienteLocal } from '../lib/sii/clientes.js';
+import { estadoDesdeQuery } from '../lib/sii/estadoDte.js';
 import { xmlGuardado } from '../agentes.js';
 
 const datosImpresion = (rut) =>
@@ -62,7 +64,7 @@ r.get('/inicio', (req, res) => {
 /**
  * Búsqueda de documentos en todo el historial de una razón social (XML archivados por el agente,
  * desde 2001, y documentos importados de Sisgen). Filtros opcionales: tipo, folio, fecha desde/hasta
- * y texto (RUT o nombre del receptor). Página de 50.
+ * sucursal y texto (RUT o nombre del receptor). Páginas de 100 filas.
  */
 r.get('/buscar/:rut', (req, res) => {
   const { rut } = req.params;
@@ -72,10 +74,13 @@ r.get('/buscar/:rut', (req, res) => {
   const entero = (v) => (/^\d{1,10}$/.test(v ?? '') ? Number(v) : null);
   const tipo = entero(q.tipo), folio = entero(q.folio), desde = fecha(q.desde), hasta = fecha(q.hasta);
   const texto = String(q.texto ?? '').trim().slice(0, 60);
+  const sucursal = entero(q.sucursal);
   const pagina = Math.max(0, entero(q.pagina) ?? 0);
+  const POR_PAGINA = 100;
   const filtros = [], args = [];
   if (tipo) { filtros.push('tipo_sii = ?'); args.push(tipo); }
   if (folio) { filtros.push('folio = ?'); args.push(folio); }
+  if (sucursal) { filtros.push('sucursal_id = ?'); args.push(sucursal); }
   if (desde) { filtros.push('fecha >= ?'); args.push(desde); }
   if (hasta) { filtros.push('fecha <= ?'); args.push(hasta); }
   if (texto) {
@@ -84,24 +89,72 @@ r.get('/buscar/:rut', (req, res) => {
     args.push(`%${rutLimpio}%`, `%${texto.toUpperCase()}%`);
   }
   const donde = filtros.length ? `WHERE ${filtros.join(' AND ')}` : '';
-  const filas = getDb().prepare(
-    `SELECT * FROM (
-       SELECT x.tipo_sii, x.folio, x.fecha, x.rut_receptor, x.nombre_receptor, x.total, s.nombre AS sucursal, 1 AS en_portal
+  const union = `SELECT * FROM (
+       SELECT x.tipo_sii, x.folio, x.fecha, x.rut_receptor, x.nombre_receptor, x.total, x.sucursal_id, s.nombre AS sucursal, 1 AS en_portal
          FROM xml_documentos x LEFT JOIN sucursales s ON s.id = x.sucursal_id WHERE x.rut_emisor = ?
        UNION ALL
-       SELECT d.tipo_sii, d.folio, d.fecha, d.rut_receptor, d.nombre_receptor, d.total, s.nombre, 0
+       SELECT d.tipo_sii, d.folio, d.fecha, d.rut_receptor, d.nombre_receptor, d.total, d.sucursal_id, s.nombre, 0
          FROM docs_sisgen d JOIN sucursales s ON s.id = d.sucursal_id
         WHERE d.rut_emisor = ? AND d.tipo_sii IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM xml_documentos x WHERE x.rut_emisor = d.rut_emisor AND x.tipo_sii = d.tipo_sii AND x.folio = d.folio)
-     ) ${donde}
-     ORDER BY fecha DESC, folio DESC LIMIT 51 OFFSET ?`
-  ).all(rut, rut, ...args, pagina * 50);
+     ) ${donde}`;
+  const filas = getDb().prepare(`${union} ORDER BY fecha DESC, folio DESC LIMIT ? OFFSET ?`)
+    .all(rut, rut, ...args, POR_PAGINA + 1, pagina * POR_PAGINA);
   const total = getDb().prepare('SELECT COUNT(*) n, MIN(fecha) desde FROM xml_documentos WHERE rut_emisor = ?').get(rut);
   res.json({
-    documentos: filas.slice(0, 50).map((f) => ({ ...f, enPortal: !!f.en_portal, en_portal: undefined })),
-    hayMas: filas.length > 50,
+    // Se pide una fila de más solo para saber si hay página siguiente (contar todo tarda segundos)
+    documentos: filas.slice(0, POR_PAGINA).map((f) => ({ ...f, enPortal: !!f.en_portal, en_portal: undefined })),
+    pagina,
+    porPagina: POR_PAGINA,
+    hayMas: filas.length > POR_PAGINA,
     archivo: { documentos: total.n, desde: total.desde },
   });
+});
+
+/** Historial de envío al SII de un documento: traza de Sisgen y respuestas del SII (Correo\Resultados). */
+r.get('/envio/:rut/:tipo/:folio', (req, res) => {
+  const { rut } = req.params;
+  const tipo = Number(req.params.tipo), folio = Number(req.params.folio);
+  if (!Number.isInteger(tipo) || !Number.isInteger(folio)) return res.status(400).json({ error: 'Parámetros inválidos' });
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  res.json(historialEnvio(rut, tipo, folio));
+});
+
+/**
+ * "Actualizar estado" de un documento, como en Sisgen: pregunta al SII (QueryEstDte) con el certificado
+ * de la razón social y guarda la respuesta. Solo consulta, no envía nada al SII.
+ */
+const consultasEnCurso = new Set();
+r.post('/estado-sii/:rut/:tipo/:folio', async (req, res) => {
+  const { rut } = req.params;
+  const tipo = Number(req.params.tipo), folio = Number(req.params.folio);
+  if (!Number.isInteger(tipo) || !Number.isInteger(folio)) return res.status(400).json({ error: 'Parámetros inválidos' });
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  if ([35, 38, 39, 41].includes(tipo)) return res.status(400).json({ error: 'Las boletas se verifican solas en la API de boletas del SII' });
+  const d = docSisgen(rut, tipo, folio);
+  if (!d) return res.status(404).json({ error: 'El documento no está en Sisgen' });
+  if (!d.fecha || !d.rut_receptor) return res.status(400).json({ error: 'Al documento le falta la fecha o el RUT del receptor' });
+  const cfg = cargarConfig();
+  const emp = cfg.empresas.find((e) => e.rut === rut);
+  if (!emp?.certificado?.rutaPfx) return res.status(409).json({ error: 'Esta razón social no tiene certificado configurado en el portal' });
+  const clave = `${rut}-${tipo}-${folio}`;
+  if (consultasEnCurso.has(clave)) return res.status(429).json({ error: 'Ya se está consultando este documento' });
+  consultasEnCurso.add(clave);
+  try {
+    const x = await clienteLocal(emp.certificado, cfg.sii?.ambiente ?? 'produccion').estadoDte({
+      rutEmisor: rut, tipoSii: tipo, folio, fecha: d.fecha.slice(0, 10), monto: d.total ?? 0, rutReceptor: d.rut_receptor,
+    });
+    if (!x.codigo) return res.status(502).json({ error: `El SII no entregó el estado: ${x.error}` });
+    const { estado, motivo } = estadoDesdeQuery(x.codigo, x.glosa);
+    guardarDocsSii([{ rutEmisor: rut, periodo: d.periodo, tipoSii: tipo, folio, fecha: d.fecha, rutReceptor: d.rut_receptor,
+      total: estado === 'NO_RECIBIDO' ? 0 : d.total, estado, motivo, fuente: 'QUERY_EST_DTE' }]);
+    res.json({ codigo: x.codigo, glosa: x.glosa, estado, motivo, consultadoEn: new Date().toISOString() });
+  } catch (e) {
+    const red = /ENOENT|UNKNOWN|EACCES|EBUSY|ETIMEDOUT/.test(e.code ?? e.message);
+    res.status(503).json({ error: red ? 'No se pudo abrir el certificado de la empresa (equipo del cliente fuera de línea)' : `No se pudo consultar al SII: ${e.message}` });
+  } finally {
+    consultasEnCurso.delete(clave);
+  }
 });
 
 /** Compras del mes: documentos recibidos de proveedores (XML de Correo\Descargas de Sisgen). */
