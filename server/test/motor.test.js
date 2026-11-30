@@ -212,3 +212,15 @@ test('no se pide republicar si el folio también está en otra sucursal o el doc
   const blanco = cuadrar([{ ...sg(33, 8, 500), en_blanco: 1, sin_xml: 1 }], [], { tiposConsultados: new Set([33]) });
   assert.ok(blanco.alertas.every((x) => !x.republicar));
 });
+
+test('facturas solo con total del mes: las consultadas al SII (QueryEstDte) conservan su estado', () => {
+  const q = (folio, estado, total) => ({ tipo_sii: 33, folio, total, estado, motivo: `Consultado al SII (${estado})`, fuente: 'QUERY_EST_DTE' });
+  const r = cuadrar(
+    [sg(33, 1, 1000), sg(33, 2, 2000), sg(33, 3, 3000)],
+    [q(1, 'ACEPTADO', 1000), q(2, 'NO_RECIBIDO', 0)],
+    { resumenSii: [res(33, 5, 99999)], tiposConsultados: new Set([33]) }
+  );
+  assert.equal(estadoDe(r, 1), ESTADOS.OK);
+  assert.equal(estadoDe(r, 2), ESTADOS.FALTA_EN_SII);
+  assert.equal(estadoDe(r, 3), ESTADOS.SIN_VERIFICAR);
+});

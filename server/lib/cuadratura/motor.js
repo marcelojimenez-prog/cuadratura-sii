@@ -37,11 +37,23 @@ export function respuestaEnvio(e) {
   const est = String(e.estado_sii ?? '').trim().toUpperCase();
   const det = String(e.detalle_sii ?? '').toLowerCase();
   if (!e.track_id) return null;
+  if (e.respuesta) return e.respuesta; // respuesta del SII ya interpretada (carpeta Resultados)
   if (!est) return 'pendiente';
   if (/rechaz/.test(det)) return 'rechazado';
   if (est === 'DOK' || est === 'RPR' || est === 'RLV' || (est === 'EPR' && !/rechaz|reparo/.test(det))) return 'aceptado';
   if (/^R(CH|CT|FR|CS|SC)$/.test(est)) return 'rechazado';
   return 'pendiente';
+}
+
+/**
+ * Entre la traza del agente (DTESERVICE) y la respuesta guardada en Correo\Resultados:
+ * manda la traza si ya tiene respuesta final; si no, la respuesta de Resultados.
+ */
+export function elegirEnvio(traza, resultado) {
+  if (!resultado) return traza;
+  if (!traza) return resultado;
+  const r = respuestaEnvio(traza);
+  return r === 'aceptado' || r === 'rechazado' ? traza : { ...traza, ...resultado, emitido_en: traza.emitido_en };
 }
 
 export function cuadrar(docsSisgen, docsSii, opciones = {}) {
@@ -77,12 +89,14 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
     let estado;
     let motivo = null;
     // Envío al SII según DTESERVICE (Track ID y respuesta), informado por el agente de la sucursal
-    const envio = opciones.envios?.get(k);
+    const envio = elegirEnvio(opciones.envios?.get(k), opciones.resultadosEnvio?.get(k));
     const resp = envio ? respuestaEnvio(envio) : null;
     if (!s && resp === 'aceptado') {
       // Aceptado por el SII; el Registro de Ventas se actualiza con retraso
       estado = ESTADOS.OK;
-      motivo = `Aceptado por el SII (Track ID ${envio.track_id}); aún no aparece en el Registro de Ventas`;
+      motivo = envio.origen === 'resultado'
+        ? `${envio.detalle_sii} por el SII según la respuesta al envío (Track ID ${envio.track_id})`
+        : `Aceptado por el SII (Track ID ${envio.track_id}); aún no aparece en el Registro de Ventas`;
     } else if (!s && resp === 'rechazado') {
       estado = ESTADOS.RECHAZADO;
       motivo = `Rechazado por el SII (Track ID ${envio.track_id}): ${[envio.estado_sii, envio.detalle_sii].filter(Boolean).join(' ')}`;
@@ -129,6 +143,16 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
       respaldo: d.en_blanco || d.sin_xml ? (d.respaldo ?? null) : null, // {encontrado, fuente, lineas…} o {encontrado:false}
       sinXml: !!d.sin_xml,
       ...infoCaf(duenoDelFolio(d.tipo_sii, d.folio, d.sucursal), d.sucursal),
+      // Seguimiento del envío al SII según las trazas de Sisgen (trazadte / trazabol)
+      envio: envio ? {
+        emitido: envio.emitido_en ?? null,
+        enviado: envio.enviado_en ?? null,
+        trackId: envio.track_id ?? null,
+        estadoSii: envio.estado_sii ?? null,
+        detalle: envio.detalle_sii ?? null,
+        respuesta: resp,
+        revisado: envio.actualizado_en ?? null,
+      } : null,
       estado,
       motivo,
     });
@@ -373,8 +397,8 @@ function cuadrarPorResumen(documentos, resumenSii, alertas) {
       });
       continue;
     }
-    // Las boletas ya verificadas una a una en la API de boletas conservan ese resultado
-    const verificadaApi = (d) => d.fuenteSii === 'API_BOLETA';
+    // Las consultadas una a una al SII (API de boletas o QueryEstDte) conservan ese resultado
+    const verificadaApi = (d) => d.fuenteSii === 'API_BOLETA' || d.fuenteSii === 'QUERY_EST_DTE';
     const marcar = (lista, estado, motivo) =>
       lista.filter((d) => !verificadaApi(d)).forEach((d) => Object.assign(d, { estado, motivo, fuenteSii: 'RCV_RESUMEN' }));
     const cuadra = (n, monto) => n === r.tot_doc && Math.abs(monto - r.monto_total) <= TOLERANCIA_MONTO;

@@ -198,7 +198,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
             </select>
           </div>
         )}
-        {rb ? <BuscarDocumentos key={rb} rut={rb} /> : <div className="text-secondary">Elige una razón social para buscar sus documentos.</div>}
+        {rb ? <BuscarDocumentos key={rb} rut={rb} sucursales={empresas.find((e) => e.rut === rb)?.sucursales} /> : <div className="text-secondary">Elige una razón social para buscar sus documentos.</div>}
       </>
     );
   } else if (!rut) {
@@ -245,7 +245,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
         </div>
         {error && <div className="alert alert-danger">{error}</div>}
         {cargando && !datos && vista !== 'buscar' && <div className="text-secondary">Cargando…</div>}
-        {vista === 'buscar' && <BuscarDocumentos rut={rut} />}
+        {vista === 'buscar' && <BuscarDocumentos key={rut} rut={rut} sucursales={empresa?.sucursales} />}
         {vista === 'compras' && periodo && <Compras rut={rut} periodo={periodo} sucursal={sucursal} />}
         {datos && vista !== 'buscar' && vista !== 'compras' && (
           <div style={{ opacity: cargando ? 0.5 : 1 }}>

@@ -219,3 +219,26 @@ a, .btn-link { color: var(--marca); }
 .linea-aviso.gris { color: #6c757d; }
 
 .selector-sucursal { min-width: 12rem; }
+
+/* ---------- Buscar documento: tabla enmarcada con columnas contrastadas ---------- */
+.marco-docs { border: 1px solid #c9d3e0; border-radius: .6rem; overflow: hidden; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+.tabla-docs { --bs-table-hover-bg: #dfeafa; }
+.tabla-docs thead th {
+  background: var(--sis-negro, #1D1D1B); color: #fff; font-weight: 600; font-size: .82rem;
+  text-transform: uppercase; letter-spacing: .4px; border-color: #3a3a38; padding: .55rem .6rem; white-space: nowrap;
+}
+.tabla-docs td { border-right: 1px solid #e3e8ef; padding: .45rem .6rem; }
+.tabla-docs td:last-child, .tabla-docs th:last-child { border-right: 0; }
+/* Columnas alternadas: blanco / azul muy claro, para seguir cada columna con la vista */
+.tabla-docs tbody td:nth-child(even) { --bs-table-bg: #f1f6fd; }
+.tabla-docs .col-folio { text-align: center !important; font-weight: 600; color: #1D1D1B; }
+.tabla-docs .col-total { font-weight: 600; color: var(--marca-2); }
+.paginacion-docs { display: flex; align-items: center; justify-content: center; gap: .75rem; margin: .6rem 0; font-size: .9rem; color: #55575b; }
+/* Las mismas tablas dentro de una tarjeta (Detalle, Compras): marco en la tarjeta */
+.card.tarjeta:has(.tabla-docs) { border: 1px solid #c9d3e0; overflow: hidden; }
+.tabla-docs .text-truncate { max-width: 220px; }
+/* Historial de envío al SII (ventana de detalle) */
+.historial-envio ol { border-left: 2px solid #c9d3e0; margin-left: .35rem; padding-left: 1rem; }
+.historial-envio li { position: relative; padding-bottom: .5rem; }
+.historial-envio li::before { content: ''; position: absolute; left: -1.38rem; top: .3rem; width: .65rem; height: .65rem; border-radius: 50%; background: #c9d3e0; }
+.historial-envio li.hecho::before { background: var(--marca); }

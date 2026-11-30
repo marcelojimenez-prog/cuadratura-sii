@@ -2,15 +2,17 @@
 //   1. Registro de Ventas (resumen + detalle)
 //   2. Boletas: verificación una a una en la API oficial (sospechosas y, si no cuadra, todas)
 //   3. Boletas emitidas fuera de Sisgen (folios fuera de los CAF de las sucursales)
+//   4. Facturas, notas y guías que el SII entrega solo como total: estado de cada una (QueryEstDte)
 // Las consultas pasan por un "cliente SII": local (certificado configurado en este equipo) o
 // remoto (el agente del cliente consulta con SU certificado, que nunca sale de su servidor).
 import {
   guardarEmpresa, guardarSincronizacionRcv, boletasSospechosas, guardarDocsSii, rangosCaf, conteoSisgenPorTipo,
-  reemplazarFoliosExternos, docsSisgenDeTipo, boletasConProblemaApi,
+  reemplazarFoliosExternos, docsSisgenDeTipo, boletasConProblemaApi, docsParaConsultarEstado,
 } from '../../db.js';
 import { verificarBoletas, requiereBarrido } from './verificacionBoletas.js';
 import { huecosCaf, detectarFoliosExternos, existenciaDesdeCodigo } from './foliosExternos.js';
 import { estadoDesdeApi } from './boletas.js';
+import { estadoDesdeQuery } from './estadoDte.js';
 
 /**
  * @param {{ rut, razonSocial }} emp
@@ -134,5 +136,50 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
     reemplazarFoliosExternos(emp.rut, periodo, r.tipoSii, bloques);
     log(`  ✓ Tipo ${r.tipoSii}: el SII tiene ${exceso} más que Sisgen; ${bloques.length} bloque(s) de folios fuera de los CAF de las sucursales (${consultas} consultas)`);
     for (const b of bloques) log(`    · folios ${b.desde}–${b.ultimo} (${b.cantidad}) entre CAF de ${b.antes ?? '?'} y ${b.despues ?? '—'}`);
+  }
+
+  await consultarEstadoDocumentos(emp, periodo, resumen, cliente, log);
+}
+
+// Boletas (y boletas no electrónicas) se verifican en su propia API; el resto se consulta con QueryEstDte
+const TIPOS_SOLO_BOLETA = new Set([35, 38, 39, 41]);
+
+/**
+ * Facturas, notas y guías que el Registro de Ventas entrega solo como total del mes: se pregunta al SII
+ * el estado de cada una (lo mismo que "actualizar estado" en Sisgen). Solo las que aún no tienen
+ * respuesta final, así que después de la primera vez son pocas.
+ */
+export async function consultarEstadoDocumentos(emp, periodo, resumen, cliente, log = console.log) {
+  if (!cliente.estadoDte) return; // el agente del cliente aún no hace esta consulta
+  for (const r of resumen) {
+    if (r.tipoIngreso !== 'RESUMEN' || TIPOS_SOLO_BOLETA.has(r.tipoSii)) continue;
+    const docs = docsParaConsultarEstado(emp.rut, periodo, r.tipoSii).filter((d) => d.fecha && d.rut_receptor);
+    if (!docs.length) continue;
+    const t0 = Date.now();
+    const consultar = async (d) => {
+      for (let intento = 1; ; intento++) {
+        try {
+          const x = await cliente.estadoDte({ rutEmisor: emp.rut, tipoSii: d.tipo_sii, folio: d.folio,
+            fecha: d.fecha.slice(0, 10), monto: d.total ?? 0, rutReceptor: d.rut_receptor });
+          return { codigo: x.codigo, descripcion: x.glosa ?? x.error };
+        } catch (e) {
+          if (intento >= 3) return { codigo: null, descripcion: e.message };
+          await new Promise((ok) => setTimeout(ok, 2000 * intento));
+        }
+      }
+    };
+    const resultados = await verificarBoletas(docs, consultar, { concurrencia: 4 });
+    const filas = [];
+    for (const { boleta: d, codigo, descripcion } of resultados) {
+      if (!codigo) continue;
+      const { estado, motivo } = estadoDesdeQuery(codigo, descripcion);
+      filas.push({ rutEmisor: emp.rut, periodo, tipoSii: d.tipo_sii, folio: d.folio, fecha: d.fecha, rutReceptor: d.rut_receptor,
+        total: estado === 'NO_RECIBIDO' ? 0 : d.total, estado, motivo, fuente: 'QUERY_EST_DTE' });
+    }
+    guardarDocsSii(filas);
+    const problemas = filas.filter((f) => f.estado !== 'ACEPTADO');
+    log(`  ✓ Tipo ${r.tipoSii}: estado consultado al SII de ${filas.length} de ${docs.length} documentos, ` +
+      `${problemas.length} con problema (${Math.round((Date.now() - t0) / 1000)} s)`);
+    for (const f of problemas.slice(0, 20)) log(`    · ${f.tipoSii}-${f.folio}: ${f.motivo}`);
   }
 }

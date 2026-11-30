@@ -4,11 +4,12 @@ import { cargarCertificado } from './certificado.js';
 import { obtenerToken } from './autenticacion.js';
 import { rcvResumenVentas, rcvDetalleVentas, base, revisarRcv, mapearResumen, mapearDetalle, ErrorRcv } from './rcv.js';
 import { obtenerTokenBoletas, consultarEstadoBoleta } from './boletas.js';
+import { consultarEstadoDte } from './estadoDte.js';
 import { pedir } from './remoto.js';
 
 /** Con un certificado configurado en este equipo (config.local.json). */
 export function clienteLocal(certificado, ambiente = 'produccion') {
-  let token = null, tokenBol = null;
+  let token = null, tokenBol = null, titular = null;
   const cert = () => cargarCertificado(certificado);
   return {
     async rcvResumen(rut, periodo) {
@@ -22,6 +23,12 @@ export function clienteLocal(certificado, ambiente = 'produccion') {
     async estadoBoleta(b) {
       tokenBol ??= await obtenerTokenBoletas(cert(), ambiente);
       return consultarEstadoBoleta(tokenBol, b, ambiente);
+    },
+    /** Estado de una factura, nota o guía (QueryEstDte), como "actualizar estado" de Sisgen. */
+    async estadoDte(d) {
+      if (!token) { const c = cert(); titular = c.rutTitular; token = await obtenerToken(c, ambiente); }
+      titular ??= cert().rutTitular;
+      return consultarEstadoDte(token, titular, d, ambiente);
     },
   };
 }

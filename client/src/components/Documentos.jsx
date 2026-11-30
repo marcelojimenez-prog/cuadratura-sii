@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { pesos, numero, fecha, ESTADO_INFO, descargarCsv } from '../util.js';
+import { api, pesos, numero, fecha, ESTADO_INFO, descargarCsv } from '../util.js';
 import { urlDocumentoEnBlanco } from './DocumentoEnBlanco.jsx';
 
-const POR_PAGINA = 50;
+const POR_PAGINA = 100;
 
 /** URL de descarga del XML o PDF; null si el documento no tiene archivos (sin XML o solo en el SII). */
 export function urlArchivo(rut, d, formato) {
@@ -141,32 +141,32 @@ export default function Documentos({ datos, filtroInicial }) {
       </div>
 
       <div className="table-responsive">
-        <table className="table table-hover table-sm mb-0 align-middle">
-          <thead className="table-light">
+        <table className="table table-hover table-sm mb-0 align-middle tabla-docs">
+          <thead>
             <tr>
-              <th>Tipo</th><th className="tabla-num">Folio</th><th>Fecha</th><th>Sucursal</th>
-              <th>Receptor</th><th className="tabla-num">Monto</th><th>Estado SII</th><th>Archivos</th>
+              <th>Tipo</th><th className="text-center">Folio</th><th>Fecha</th><th>Sucursal</th>
+              <th>Receptor</th><th className="text-end">Monto</th><th>Estado SII</th><th className="text-center">Archivos</th>
             </tr>
           </thead>
           <tbody>
             {vista.map((d, i) => (
               <tr key={`${d.tipoSii}-${d.folio}-${d.sucursal}-${i}`} className="fila-click" onClick={() => setDetalle(d)}>
                 <td className="small">{d.tipoNombre}</td>
-                <td className="tabla-num">{numero(d.folio)}</td>
-                <td className="small">{fecha(d.fecha)}</td>
+                <td className="tabla-num col-folio">{numero(d.folio)}</td>
+                <td className="small text-nowrap">{fecha(d.fecha)}</td>
                 <td className="small">
                   {d.sucursal ?? <span className="text-secondary">—</span>}
                   {folioAjeno(d) && <div className="text-warning-emphasis">Folio de {d.cafSucursal}</div>}
                 </td>
                 <td className="small text-truncate" style={{ maxWidth: 220 }}>{d.nombreReceptor ?? d.rutReceptor ?? <span className="text-secondary">Consumidor final</span>}</td>
-                <td className="tabla-num">{pesos(d.montoSisgen ?? d.montoSii)}</td>
+                <td className="tabla-num col-total">{pesos(d.montoSisgen ?? d.montoSii)}</td>
                 <td>
                   <span className={`badge text-bg-${ESTADO_INFO[d.estado].color}`}>{ESTADO_INFO[d.estado].texto}</span>
                   {d.cafVencido && <span className="badge text-bg-danger ms-1" title="El CAF venció: hay que anular el folio en el SII">CAF vencido</span>}
                   {d.enBlanco && <span className="badge text-bg-dark ms-1">En blanco</span>}
                   {d.sinXml && <span className="badge text-bg-danger ms-1">Sin XML</span>}
                 </td>
-                <td><BotonesArchivo rut={datos.rut} d={d} chico /></td>
+                <td className="text-center text-nowrap"><BotonesArchivo rut={datos.rut} d={d} chico /></td>
               </tr>
             ))}
             {!vista.length && <tr><td colSpan={8} className="text-center text-secondary py-4">Sin documentos para este filtro</td></tr>}
@@ -250,6 +250,8 @@ function Detalle({ d, rut, cerrar }) {
                   {fila('Fuente', null, d.fuenteSii)}
                 </tbody>
               </table>
+              <EstadoSii rut={rut} d={d} />
+              <HistorialEnvio rut={rut} d={d} />
             </div>
             <div className="modal-footer">
               {urlArchivo(rut, d, 'pdf') ? (
@@ -266,5 +268,94 @@ function Detalle({ d, rut, cerrar }) {
       </div>
       <div className="modal-backdrop show" />
     </>
+  );
+}
+
+const ESTADO_CONSULTA = { ACEPTADO: 'success', NO_RECIBIDO: 'danger', ANULADO: 'dark', REPARO: 'warning' };
+const TIPOS_BOLETA = new Set([35, 38, 39, 41]);
+
+/** Botón "Consultar estado en el SII" (como "actualizar estado" de Sisgen): pregunta al SII por este documento. */
+function EstadoSii({ rut, d }) {
+  const [r, setR] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  if (TIPOS_BOLETA.has(d.tipoSii) || !d.tipoSisgen) return null;
+  const consultar = () => {
+    setCargando(true);
+    api(`/api/estado-sii/${encodeURIComponent(rut)}/${d.tipoSii}/${d.folio}`, { metodo: 'POST' })
+      .then(setR).catch((e) => setR({ error: e.message })).finally(() => setCargando(false));
+  };
+  return (
+    <div className="d-flex flex-wrap align-items-center gap-2 mt-3">
+      <button type="button" className="btn btn-sm btn-outline-primary" disabled={cargando} onClick={consultar}>
+        {cargando ? 'Consultando al SII…' : 'Consultar estado en el SII'}
+      </button>
+      {r?.error && <span className="small text-danger">{r.error}</span>}
+      {r?.codigo && (
+        <span className="small">
+          <span className={`badge text-bg-${ESTADO_CONSULTA[r.estado] ?? 'secondary'}`}>{r.glosa ?? r.codigo}</span>{' '}
+          ({r.codigo}) · la tabla se actualiza en menos de un minuto
+        </span>
+      )}
+    </div>
+  );
+}
+
+const RESPUESTA = {
+  aceptado: ['success', 'Aceptado'],
+  rechazado: ['danger', 'Rechazado'],
+  reparo: ['warning', 'Aceptado con reparos'],
+  pendiente: ['warning', 'Esperando respuesta'],
+};
+
+// Respuesta según el archivo de Correo\Resultados (conteos de aceptados / rechazados / reparos)
+const respuestaResultado = (r) => (r.rechazados > 0 ? 'rechazado' : r.reparos > 0 ? 'reparo' : r.aceptados > 0 ? 'aceptado' : 'pendiente');
+const fechaHora = (v) => (v ? `${fecha(v.slice(0, 10))} ${v.slice(11, 16)}` : null);
+
+/**
+ * Historial de envío al SII: emitido en Sisgen → enviado (Track ID) → respuesta del SII.
+ * Junta la traza de Sisgen (trazadte) con las respuestas guardadas en Correo\Resultados; si el documento
+ * se reenvió, aparece cada envío con su Track ID.
+ */
+function HistorialEnvio({ rut, d }) {
+  const [h, setH] = useState(null);
+  useEffect(() => {
+    api(`/api/envio/${encodeURIComponent(rut)}/${d.tipoSii}/${d.folio}`).then(setH).catch(() => setH({ traza: null, resultados: [] }));
+  }, [rut, d.tipoSii, d.folio]);
+  if (!h) return <div className="small text-secondary mt-3">Buscando historial de envío…</div>;
+
+  const t = h.traza;
+  const pasos = [];
+  if (t?.emitido_en) pasos.push({ titulo: 'Emitido en Sisgen', cuando: t.emitido_en });
+  if (h.resultados.length) {
+    h.resultados.forEach((r, i) => {
+      const [color, texto] = RESPUESTA[respuestaResultado(r)];
+      pasos.push({
+        titulo: h.resultados.length > 1 ? `Envío ${i + 1} · respuesta del SII` : 'Respuesta del SII',
+        cuando: fechaHora(r.recibido_en),
+        extra: <><span className={`badge text-bg-${color}`}>{texto}</span> Track ID <strong>{r.track_id}</strong>
+          {r.estado && <div>{r.estado}</div>}</>,
+      });
+    });
+  } else if (t) {
+    const [color, texto] = RESPUESTA[d.envio?.respuesta] ?? ['secondary', 'Sin respuesta registrada'];
+    pasos.push({ titulo: 'Enviado al SII', cuando: t.enviado_en, extra: t.track_id && <>Track ID <strong>{t.track_id}</strong></> });
+    pasos.push({ titulo: 'Respuesta del SII', extra: <><span className={`badge text-bg-${color}`}>{texto}</span>{' '}
+      {[t.estado_sii, t.detalle_sii].filter(Boolean).join(' · ')}</> });
+  }
+  if (!pasos.length) {
+    return <div className="small text-secondary mt-3">Sin registro de envío al SII para este documento. El portal recibe las trazas desde el día en que se instaló el agente de la sucursal.</div>;
+  }
+  return (
+    <div className="historial-envio mt-3">
+      <div className="fw-semibold mb-2">Historial de envío</div>
+      <ol className="list-unstyled mb-0">
+        {pasos.map((p, i) => (
+          <li key={i} className="hecho">
+            <div className="small fw-semibold">{p.titulo}</div>
+            <div className="small text-secondary">{p.cuando}{p.cuando && p.extra ? ' · ' : ''}{p.extra}</div>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
