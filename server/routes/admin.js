@@ -13,6 +13,9 @@ import { generarLlaveAgente, generarLlaveInstalacion, activarAgente } from '../a
 import { sincronizarEmpresa } from '../lib/sii/sincronizar.js';
 import { clienteRemoto } from '../lib/sii/clientes.js';
 import { agenteDisponible, estadoCertificado } from '../lib/sii/remoto.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { RAIZ } from '../config.js';
 
 const r = Router();
 r.use(requiereAdmin);
@@ -34,6 +37,13 @@ r.get('/razones', (_req, res) => {
     };
   });
   res.json({ razones: filas });
+});
+
+/** Instalador del Agente Sisgen (descargas/InstalarAgenteSisgen.exe, lo deja ahí agente/compilar.bat). */
+const INSTALADOR = path.join(RAIZ, 'descargas', 'InstalarAgenteSisgen.exe');
+r.get('/instalador-agente', (_req, res) => {
+  if (!fs.existsSync(INSTALADOR)) return res.status(404).json({ error: 'El instalador no está en el servidor' });
+  res.download(INSTALADOR, 'InstalarAgenteSisgen.exe');
 });
 
 /** Todos los agentes instalados, con su estado (para la pantalla "Agentes instalados"). */

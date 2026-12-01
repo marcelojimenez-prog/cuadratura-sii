@@ -89,9 +89,12 @@ export default function FichaCliente({ clienteId, abrir, volver, irAAdmin }) {
             <div className="col-lg-8">
               <div className="d-flex justify-content-between align-items-center mb-2">
                 <h2 className="h6 text-uppercase text-secondary mb-0">Razones sociales y sucursales</h2>
-                <button type="button" className="btn btn-sm btn-outline-secondary" onClick={llaveInstalacion}>
-                  Instalar agente en un servidor nuevo
-                </button>
+                <div className="d-flex gap-2">
+                  <a className="btn btn-sm btn-outline-secondary" href="/api/admin/instalador-agente" download>Descargar instalador</a>
+                  <button type="button" className="btn btn-sm btn-outline-secondary" onClick={llaveInstalacion}>
+                    Instalar agente en un servidor nuevo
+                  </button>
+                </div>
               </div>
               {datos.razones.length === 0 && (
                 <div className="alert alert-info">

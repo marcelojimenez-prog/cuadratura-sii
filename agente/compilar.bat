@@ -47,4 +47,7 @@ copy /y "%~dp0agente.ini.ejemplo" "%~dp0dist\" >nul
 copy /y "%~dp0instalar.bat" "%~dp0dist\" >nul
 copy /y "%~dp0desinstalar.bat" "%~dp0dist\" >nul
 copy /y "%~dp0LEEME.txt" "%~dp0dist\" >nul
+rem El instalador se versiona en descargas\ para que el portal lo ofrezca para descargar
+if not exist "%~dp0..\descargas" mkdir "%~dp0..\descargas"
+copy /y "%~dp0dist\InstalarAgenteSisgen.exe" "%~dp0..\descargas\" >nul
 echo Listo: %~dp0dist\InstalarAgenteSisgen.exe

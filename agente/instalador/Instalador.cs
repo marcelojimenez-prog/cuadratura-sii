@@ -17,7 +17,7 @@ namespace SisgenAgente
 {
     public static class Instalador
     {
-        public const string PortalPorDefecto = "https://fb6z02tn-4100.brs.devtunnels.ms";
+        public const string PortalPorDefecto = "https://portal.visoft.cl";
         public const string Servicio = "SisgenAgente";
         public static readonly string Destino = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SisgenAgente");
@@ -585,6 +585,16 @@ namespace SisgenAgente
                     int i = l.IndexOf('=');
                     return i <= 0 || !claves.Contains(l.Substring(0, i).Trim(), StringComparer.OrdinalIgnoreCase);
                 }).ToList();
+                // Agentes instalados con la dirección provisoria (túnel de pruebas): pasan al portal definitivo
+                for (int k = 0; k < lineas.Count; k++)
+                {
+                    var l = lineas[k].Trim();
+                    if (l.StartsWith("portal=", StringComparison.OrdinalIgnoreCase) && l.IndexOf("devtunnels.ms", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        lineas[k] = "portal=" + Instalador.PortalPorDefecto;
+                        Linea("Dirección del portal actualizada a " + Instalador.PortalPorDefecto);
+                    }
+                }
                 if (folios)
                 {
                     lineas.Add("folios=si");
