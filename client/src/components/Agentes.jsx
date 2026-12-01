@@ -22,10 +22,14 @@ export default function Agentes({ abrirCliente }) {
 
   return (
     <>
-      <h1 className="h4 mb-1">Agentes instalados</h1>
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+        <h1 className="h4 mb-0">Agentes instalados</h1>
+        <a className="btn btn-sm btn-primary boton-marca" href="/api/admin/instalador-agente" download>Descargar instalador del agente</a>
+      </div>
       <div className="text-secondary small mb-3">
         Servicio de Windows en el servidor de cada cliente: envía las ventas al portal y consulta al SII con el certificado del cliente.
-        Para instalar uno nuevo: Clientes → ficha del cliente → "Instalar agente en un servidor nuevo".
+        Para instalar uno nuevo: descarga el instalador y genera la llave en Clientes → ficha del cliente → "Instalar agente en un servidor nuevo".
+        Para pasar un agente antiguo al portal nuevo, ejecuta el instalador en su servidor y elige actualizar.
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
       {!lista && !error && <div className="text-secondary">Cargando…</div>}

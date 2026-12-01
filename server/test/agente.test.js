@@ -160,7 +160,11 @@ test('documentos en blanco: el portal pide buscarlos en el backup y guarda lo qu
   ]);
   llave = generarLlaveAgente(sucursalId);
   const h = await pedir('/hola', { version: '1.6.1' });
-  assert.deepEqual(h.json.respaldosPendientes.map((x) => x.folio), [1124718]);
+  // Pide el documento en blanco de hoy (y no el que está completo). Pueden venir además los de
+  // otras pruebas de meses recientes: según el día en que se corra, caen dentro de la ventana.
+  const pedidos = h.json.respaldosPendientes.map((x) => x.folio);
+  assert.ok(pedidos.includes(1124718));
+  assert.ok(!pedidos.includes(1124719));
   const r = await pedir('/respaldo', { docs: [{ documento: 'BE-1124718', lineas: [
     { CODIGO: '6655', DESCRI: 'CERV BUDWEISER BOT 660CC', OBSERV: '12:12:13  99999999-9', CANTID: 1, PRECIO: 1100, DESCTO: 0, MTOTAL: 1100, archivo: '20261009.dbf' },
   ] }] });
@@ -170,7 +174,7 @@ test('documentos en blanco: el portal pide buscarlos en el backup y guarda lo qu
   assert.equal(g.total, 1100);
   assert.equal(g.lineas[0].descripcion, 'CERV BUDWEISER BOT 660CC');
   // Ya encontrado: no se vuelve a pedir
-  assert.equal((await pedir('/hola', { version: '1.6.1' })).json.respaldosPendientes.length, 0);
+  assert.ok(!(await pedir('/hola', { version: '1.6.1' })).json.respaldosPendientes.some((x) => x.folio === 1124718));
 });
 
 test('documento corregido y republicado: el portal pide el mes al agente y consulta al SII', async () => {
