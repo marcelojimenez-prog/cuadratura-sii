@@ -4,6 +4,14 @@ import { fileURLToPath } from 'node:url';
 
 export const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/**
+ * Proxies inversos de confianza (opción 'trust proxy' de Express). Detrás de Nginx, Caddy o un túnel,
+ * la IP del cliente llega en X-Forwarded-For y la conexión viene del proxy, que está en la misma máquina
+ * o en una red privada (Docker). Solo a esas direcciones se les cree la cabecera: un cliente que se
+ * conecta directo desde internet no puede cambiar su IP con ella.
+ */
+export const PROXY_CONFIABLE = 'loopback, uniquelocal';
+
 const DEFECTO = {
   puerto: 4100,
   baseDatos: 'data/cuadratura.db',
