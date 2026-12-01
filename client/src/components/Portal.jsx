@@ -172,6 +172,15 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
       <div className="inicio-vacio">
         <h1 className="h4">Hola, {usuario.nombre.split(' ')[0]}</h1>
         <p className="text-secondary mb-0">Usa el menú de la izquierda: <strong>Clientes</strong> para ver cada razón social, <strong>Qué revisar</strong> para lo pendiente.</p>
+        <div className="card tarjeta mt-4" style={{ maxWidth: '36rem' }}>
+          <div className="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <div>
+              <div className="fw-semibold">Agente Sisgen</div>
+              <div className="small text-secondary">Instálalo en el servidor de la sucursal. Si ya tiene uno, ejecútalo y elige actualizar.</div>
+            </div>
+            <a className="btn btn-primary boton-marca" href="/api/admin/instalador-agente" download>Descargar agente</a>
+          </div>
+        </div>
       </div>
     );
   } else if (seccion === 'usuarios' && esAdmin) {
