@@ -19,6 +19,37 @@ import { MARCA } from '../marca.js';
  * Estructura del portal: menú fijo a la izquierda (en celular, botón ☰) y el contenido a la derecha
  * con una ruta de navegación arriba (Inicio › Cliente › Razón social).
  */
+const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/**
+ * Plazo del IVA del mes anterior (se declara hasta el día 20): días que faltan y una barra de avance.
+ * Pasado el 20, el mes anterior ya está declarado y se muestra el próximo plazo.
+ */
+function TarjetaPlazoIva({ hoy = new Date() }) {
+  const dia = hoy.getDate();
+  const mesAnterior = MESES_LARGOS[(hoy.getMonth() + 11) % 12];
+  const mesActual = MESES_LARGOS[hoy.getMonth()];
+  if (dia > 20) {
+    const proximo = MESES_LARGOS[(hoy.getMonth() + 1) % 12];
+    return (
+      <div className="tarjeta-plazo listo">
+        <div className="titulo">IVA de {mesAnterior}</div>
+        <div className="cifra-plazo">Declarado ✓</div>
+        <div className="pie">próximo plazo: 20 de {proximo}</div>
+      </div>
+    );
+  }
+  const faltan = 20 - dia;
+  return (
+    <div className={`tarjeta-plazo ${faltan <= 3 ? 'urgente' : ''}`}>
+      <div className="titulo">Plazo del IVA de {mesAnterior}</div>
+      <div className="cifra-plazo">{faltan === 0 ? 'Hoy' : `${faltan} ${faltan === 1 ? 'día' : 'días'}`}</div>
+      <div className="pie">{faltan === 0 ? 'vence hoy, 20' : `hasta el 20 de ${mesActual}`}</div>
+      <div className="barra-plazo" aria-hidden="true"><div style={{ width: `${Math.round((dia / 20) * 100)}%` }} /></div>
+    </div>
+  );
+}
+
 /**
  * Mes con que se abre una razón social: hasta el día 20 el mes anterior (el que hay que declarar al SII),
  * si tiene ventas; después, el último mes con ventas.
@@ -313,15 +344,22 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
             <nav className="menu-grupo">{opcionesAdmin.map(BotonMenu)}</nav>
           </>
         )}
-        <div className="menu-titulo">Mi cuenta</div>
-        <div className="menu-usuario-info">
-          <span className="avatar" aria-hidden="true">{iniciales}</span>
-          <span><strong>{usuario.nombre}</strong><small>{esAdmin ? 'Equipo Sisgen' : usuario.cliente}</small></span>
+        <TarjetaPlazoIva />
+        <a className="tarjeta-sii" href="https://www.sii.cl" target="_blank" rel="noopener noreferrer" title="Abrir el sitio del SII en una pestaña nueva">
+          <img src="/logo-sii.jpg" alt="SII · Servicio de Impuestos Internos" />
+          <span>Ir al sitio del SII ↗</span>
+        </a>
+        {/* Al fondo: el usuario y Salir (el cliente no cambia su contraseña desde el menú; la cambia el equipo Sisgen) */}
+        <div className="menu-pie">
+          <div className="menu-usuario-info">
+            <span className="avatar" aria-hidden="true">{iniciales}</span>
+            <span><strong>{usuario.nombre}</strong><small>{esAdmin ? 'Equipo Sisgen' : usuario.cliente}</small></span>
+          </div>
+          <nav className="menu-grupo">
+            {esAdmin && BotonMenu(['clave', 'Cambiar contraseña'])}
+            <button type="button" className="menu-item" onClick={alSalir}><Icono nombre="salir" />Salir</button>
+          </nav>
         </div>
-        <nav className="menu-grupo">
-          {BotonMenu(['clave', 'Cambiar contraseña'])}
-          <button type="button" className="menu-item" onClick={alSalir}><Icono nombre="salir" />Salir</button>
-        </nav>
       </aside>
       {menuAbierto && <div className="velo-menu" onClick={() => setMenuAbierto(false)} aria-hidden="true" />}
 
