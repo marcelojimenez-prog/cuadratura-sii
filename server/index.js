@@ -2,7 +2,7 @@ import express from 'express';
 import compression from 'compression';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cargarConfig, RAIZ } from './config.js';
+import { cargarConfig, RAIZ, PROXY_CONFIABLE } from './config.js';
 import { abrirDb, hayDatos } from './db.js';
 import { cargarDemo } from './lib/demo.js';
 import apiRouter from './routes/api.js';
@@ -24,6 +24,9 @@ if (!hayUsuarios()) {
 
 const app = express();
 app.disable('x-powered-by');
+// IP real del cliente detrás del proxy: la usan el freno de intentos de inicio de sesión por IP
+// y el registro de ingresos y de agentes. Sin esto, todos tendrían la IP del proxy.
+app.set('trust proxy', PROXY_CONFIABLE);
 // El agente de cada sucursal envía lotes de XML: tiene su propio límite y su propia autenticación
 // (el agente envía comprimido con gzip; el límite se aplica al contenido ya descomprimido)
 app.use('/api/agente', express.json({ limit: '60mb' }), agenteRouter);
