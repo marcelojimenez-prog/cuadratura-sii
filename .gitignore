@@ -26,3 +26,4 @@ config/firma-agente.pem
 
 # Paquete de datos para el servidor (contiene datos de clientes)
 paquete-vps/
+portal-datos-*.tar*

@@ -12,6 +12,8 @@ import QueRevisar from './QueRevisar.jsx';
 import Agentes from './Agentes.jsx';
 import SelectorMes from './SelectorMes.jsx';
 import Icono from './Iconos.jsx';
+import MenuUsuario from './MenuUsuario.jsx';
+import InicioAdmin from './InicioAdmin.jsx';
 import { api, formatoRut } from '../util.js';
 import { MARCA } from '../marca.js';
 
@@ -19,6 +21,37 @@ import { MARCA } from '../marca.js';
  * Estructura del portal: menú fijo a la izquierda (en celular, botón ☰) y el contenido a la derecha
  * con una ruta de navegación arriba (Inicio › Cliente › Razón social).
  */
+const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/**
+ * Plazo del IVA del mes anterior (se declara hasta el día 20): días que faltan y una barra de avance.
+ * Pasado el 20, el mes anterior ya está declarado y se muestra el próximo plazo.
+ */
+function TarjetaPlazoIva({ hoy = new Date() }) {
+  const dia = hoy.getDate();
+  const mesAnterior = MESES_LARGOS[(hoy.getMonth() + 11) % 12];
+  const mesActual = MESES_LARGOS[hoy.getMonth()];
+  if (dia > 20) {
+    const proximo = MESES_LARGOS[(hoy.getMonth() + 1) % 12];
+    return (
+      <div className="tarjeta-plazo listo">
+        <div className="titulo">IVA de {mesAnterior}</div>
+        <div className="cifra-plazo">Declarado ✓</div>
+        <div className="pie">próximo plazo: 20 de {proximo}</div>
+      </div>
+    );
+  }
+  const faltan = 20 - dia;
+  return (
+    <div className={`tarjeta-plazo ${faltan <= 3 ? 'urgente' : ''}`}>
+      <div className="titulo">Plazo del IVA de {mesAnterior}</div>
+      <div className="cifra-plazo">{faltan === 0 ? 'Hoy' : `${faltan} ${faltan === 1 ? 'día' : 'días'}`}</div>
+      <div className="pie">{faltan === 0 ? 'vence hoy, 20' : `hasta el 20 de ${mesActual}`}</div>
+      <div className="barra-plazo" aria-hidden="true"><div style={{ width: `${Math.round((dia / 20) * 100)}%` }} /></div>
+    </div>
+  );
+}
+
 /**
  * Mes con que se abre una razón social: hasta el día 20 el mes anterior (el que hay que declarar al SII),
  * si tiene ventas; después, el último mes con ventas.
@@ -150,14 +183,13 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   // ---------- Menú ----------
   const opciones = [
     ['inicio', 'Inicio'],
-    ['revisar', 'Qué revisar'],
+    ...(esAdmin ? [] : [['revisar', 'Qué revisar']]), // el equipo Sisgen lo tiene en su menú de cuenta
     ['buscar', 'Buscar documento'],
   ];
-  const opcionesAdmin = [
-    ['clientes', 'Clientes'],
-    ['usuarios', 'Usuarios y accesos'],
-    ['agentes', 'Agentes instalados'],
-  ];
+  // Menú de la cuenta (al fondo del menú de la izquierda, en el nombre del usuario). Los clientes solo tienen Salir
+  const opcionesCuenta = esAdmin
+    ? [['revisar', 'Qué revisar'], ['clientes', 'Clientes'], ['usuarios', 'Usuarios y accesos'], ['agentes', 'Agentes instalados'], ['clave', 'Cambiar contraseña']]
+    : [];
   const BotonMenu = ([id, texto, icono = id]) => (
     <button key={id} type="button" className={`menu-item ${seccion === id ? 'activo' : ''}`} aria-current={seccion === id ? 'page' : undefined}
       onClick={() => ir(id)}>
@@ -176,7 +208,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     }
     if (rut && empresa) migas.push([empresa.razonSocial, null]);
   } else {
-    const nombres = Object.fromEntries([...opciones, ...opcionesAdmin, ['clave', 'Cambiar contraseña']]);
+    const nombres = Object.fromEntries([['revisar', 'Qué revisar'], ...opciones, ...opcionesCuenta]);
     if (seccion === 'inicio') migas.push(['Inicio', null]);
     else migas.push(['Inicio', () => ir('inicio')], [nombres[seccion], null]);
   }
@@ -186,11 +218,10 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   if (seccion === 'clave') {
     contenido = <CambiarClave usuario={usuario} alCancelar={() => ir('inicio')} alCambiar={(u) => { alActualizarUsuario(u); ir('inicio'); }} />;
   } else if (seccion === 'inicio' && esAdmin) {
-    // Inicio del equipo Sisgen: por ahora vacío (se definirá más adelante)
+    // Inicio del equipo Sisgen: saludo, indicadores y accesos directos; abajo, la descarga del agente
     contenido = (
-      <div className="inicio-vacio">
-        <h1 className="h4">Hola, {usuario.nombre.split(' ')[0]}</h1>
-        <p className="text-secondary mb-0">Usa el menú de la izquierda: <strong>Clientes</strong> para ver cada razón social, <strong>Qué revisar</strong> para lo pendiente.</p>
+      <>
+        <InicioAdmin usuario={usuario} ir={ir} abrir={(r, p, v) => empresas && abrir(r, p, v)} />
         <div className="card tarjeta mt-4" style={{ maxWidth: '36rem' }}>
           <div className="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
             <div>
@@ -200,7 +231,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
             <a className="btn btn-primary boton-marca" href="/api/admin/instalador-agente" download>Descargar agente</a>
           </div>
         </div>
-      </div>
+      </>
     );
   } else if (seccion === 'usuarios' && esAdmin) {
     contenido = <Admin key={`u-${pestanaAdmin}`} usuarioActual={usuario} titulo="Usuarios y accesos" pestanas={['usuarios', 'clientes', 'empresas', 'ingresos']} pestanaInicial={pestanaAdmin ?? 'usuarios'} />;
@@ -289,7 +320,10 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     );
   }
 
-  const iniciales = usuario.nombre.split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+  const cuenta = (
+    <MenuUsuario usuario={usuario} subtitulo={esAdmin ? 'Equipo Sisgen' : usuario.cliente} opciones={opcionesCuenta}
+      activa={seccion} alElegir={(id) => ir(id)} alSalir={alSalir} />
+  );
 
   return (
     <div className="disposicion">
@@ -307,21 +341,13 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
           <span className="texto-marca">{MARCA.portal}<small>{MARCA.modulo}</small></span>
         </button>
         <nav className="menu-grupo">{opciones.map(BotonMenu)}</nav>
-        {esAdmin && (
-          <>
-            <div className="menu-titulo">Solo equipo Sisgen</div>
-            <nav className="menu-grupo">{opcionesAdmin.map(BotonMenu)}</nav>
-          </>
-        )}
-        <div className="menu-titulo">Mi cuenta</div>
-        <div className="menu-usuario-info">
-          <span className="avatar" aria-hidden="true">{iniciales}</span>
-          <span><strong>{usuario.nombre}</strong><small>{esAdmin ? 'Equipo Sisgen' : usuario.cliente}</small></span>
-        </div>
-        <nav className="menu-grupo">
-          {BotonMenu(['clave', 'Cambiar contraseña'])}
-          <button type="button" className="menu-item" onClick={alSalir}><Icono nombre="salir" />Salir</button>
-        </nav>
+        <TarjetaPlazoIva />
+        <a className="tarjeta-sii" href="https://www.sii.cl" target="_blank" rel="noopener noreferrer" title="Abrir el sitio del SII en una pestaña nueva">
+          <img src="/logo-sii.jpg" alt="SII · Servicio de Impuestos Internos" />
+          <span>Ir al sitio del SII ↗</span>
+        </a>
+        {/* Al fondo: la cuenta (el menú se abre hacia arriba). El cliente solo tiene Salir: su contraseña la cambia el equipo Sisgen */}
+        <div className="menu-pie">{cuenta}</div>
       </aside>
       {menuAbierto && <div className="velo-menu" onClick={() => setMenuAbierto(false)} aria-hidden="true" />}
 
