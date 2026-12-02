@@ -39,7 +39,7 @@ r.get('/razones', (_req, res) => {
 /** Todos los agentes instalados, con su estado (para la pantalla "Agentes instalados"). */
 r.get('/agentes', (_req, res) => {
   const filas = getDb().prepare(
-    `SELECT a.id, a.activo, a.ultimo_contacto, a.version, a.equipo, a.ultimo_error, a.historial, a.creado_en, a.certificado, a.ventas_mes,
+    `SELECT a.id, a.sucursal_id, a.activo, a.ultimo_contacto, a.version, a.equipo, a.ultimo_error, a.historial, a.creado_en, a.certificado, a.ventas_mes,
             s.nombre AS sucursal, e.rut, e.razon_social, COALESCE(c.id, ci.id) AS cliente_id, COALESCE(c.nombre, ci.nombre) AS cliente
        FROM agentes a
        LEFT JOIN sucursales s ON s.id = a.sucursal_id
@@ -48,12 +48,25 @@ r.get('/agentes', (_req, res) => {
        LEFT JOIN clientes ci ON ci.id = a.cliente_id
       ORDER BY COALESCE(c.nombre, ci.nombre), s.nombre`
   ).all();
+  // Movimiento de cada sucursal: documentos y monto de su último mes con ventas (para el ranking).
+  // Usa el índice único (sucursal_id, periodo, …): no recorre toda la tabla.
+  const db = getDb();
+  const ultimoMes = db.prepare('SELECT MAX(periodo) AS periodo FROM docs_sisgen WHERE sucursal_id = ?');
+  const totalMes = db.prepare('SELECT COUNT(*) AS documentos, COALESCE(SUM(total), 0) AS monto FROM docs_sisgen WHERE sucursal_id = ? AND periodo = ?');
+  const movimiento = (sucursalId) => {
+    if (!sucursalId) return null;
+    const { periodo } = ultimoMes.get(sucursalId);
+    if (!periodo) return null;
+    const { documentos, monto } = totalMes.get(sucursalId, periodo);
+    return { periodo, documentos, monto: Math.round(monto) };
+  };
   res.json(filas.map((a) => ({
     id: a.id, activo: !!a.activo, ultimoContacto: a.ultimo_contacto, version: a.version, equipo: a.equipo, error: a.ultimo_error,
     historial: a.historial, sucursal: a.sucursal, rut: a.rut, razonSocial: a.razon_social, clienteId: a.cliente_id, cliente: a.cliente,
     // El certificado de cada agente (cada sucursal puede tener su propia carpeta de certificado)
     certificado: a.certificado ?? (a.rut ? estadoCertificado(a.rut) : null),
     creadoEn: a.creado_en, ventasMes: a.ventas_mes,
+    movimiento: movimiento(a.sucursal_id),
   })));
 });
 

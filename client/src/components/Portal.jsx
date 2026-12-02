@@ -12,7 +12,8 @@ import QueRevisar from './QueRevisar.jsx';
 import Agentes from './Agentes.jsx';
 import SelectorMes from './SelectorMes.jsx';
 import Icono from './Iconos.jsx';
-import { api, formatoRut } from '../util.js';
+import MenuUsuario from './MenuUsuario.jsx';
+import InicioAdmin from './InicioAdmin.jsx';import { api, formatoRut } from '../util.js';
 import { MARCA } from '../marca.js';
 
 /**
@@ -131,13 +132,12 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   // ---------- Menú ----------
   const opciones = [
     ['inicio', 'Inicio'],
-    ['revisar', 'Qué revisar'],
     ['buscar', 'Buscar documento'],
   ];
-  const opcionesAdmin = [
-    ['clientes', 'Clientes'],
-    ['usuarios', 'Usuarios y accesos'],
-    ['agentes', 'Agentes instalados'],
+  // Menú de la cuenta (primero en el menú de la izquierda, en el nombre del usuario)
+  const opcionesCuenta = [
+    ...(esAdmin ? [['revisar', 'Qué revisar'], ['clientes', 'Clientes'], ['usuarios', 'Usuarios y accesos'], ['agentes', 'Agentes instalados']] : []),
+    ['clave', 'Cambiar contraseña'],
   ];
   const BotonMenu = ([id, texto, icono = id]) => (
     <button key={id} type="button" className={`menu-item ${seccion === id ? 'activo' : ''}`} aria-current={seccion === id ? 'page' : undefined}
@@ -157,7 +157,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     }
     if (rut && empresa) migas.push([empresa.razonSocial, null]);
   } else {
-    const nombres = Object.fromEntries([...opciones, ...opcionesAdmin, ['clave', 'Cambiar contraseña']]);
+    const nombres = Object.fromEntries([['revisar', 'Qué revisar'], ...opciones, ...opcionesCuenta]);
     if (seccion === 'inicio') migas.push(['Inicio', null]);
     else migas.push(['Inicio', () => ir('inicio')], [nombres[seccion], null]);
   }
@@ -167,13 +167,8 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   if (seccion === 'clave') {
     contenido = <CambiarClave usuario={usuario} alCancelar={() => ir('inicio')} alCambiar={(u) => { alActualizarUsuario(u); ir('inicio'); }} />;
   } else if (seccion === 'inicio' && esAdmin) {
-    // Inicio del equipo Sisgen: por ahora vacío (se definirá más adelante)
-    contenido = (
-      <div className="inicio-vacio">
-        <h1 className="h4">Hola, {usuario.nombre.split(' ')[0]}</h1>
-        <p className="text-secondary mb-0">Usa el menú de la izquierda: <strong>Clientes</strong> para ver cada razón social, <strong>Qué revisar</strong> para lo pendiente.</p>
-      </div>
-    );
+    // Inicio del equipo Sisgen: saludo, indicadores y accesos directos
+    contenido = <InicioAdmin usuario={usuario} ir={ir} abrir={(r, p, v) => empresas && abrir(r, p, v)} />;
   } else if (seccion === 'usuarios' && esAdmin) {
     contenido = <Admin key={`u-${pestanaAdmin}`} usuarioActual={usuario} titulo="Usuarios y accesos" pestanas={['usuarios', 'clientes', 'empresas', 'ingresos']} pestanaInicial={pestanaAdmin ?? 'usuarios'} />;
   } else if (seccion === 'agentes' && esAdmin) {
@@ -259,7 +254,10 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     );
   }
 
-  const iniciales = usuario.nombre.split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+  const cuenta = (
+    <MenuUsuario usuario={usuario} subtitulo={esAdmin ? 'Equipo Sisgen' : usuario.cliente} opciones={opcionesCuenta}
+      activa={seccion} alElegir={(id) => ir(id)} alSalir={alSalir} />
+  );
 
   return (
     <div className="disposicion">
@@ -276,22 +274,8 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
           <img src={MARCA.logo} alt="" className="logo-menu" />
           <span className="texto-marca">{MARCA.portal}<small>{MARCA.modulo}</small></span>
         </button>
+        {cuenta}
         <nav className="menu-grupo">{opciones.map(BotonMenu)}</nav>
-        {esAdmin && (
-          <>
-            <div className="menu-titulo">Solo equipo Sisgen</div>
-            <nav className="menu-grupo">{opcionesAdmin.map(BotonMenu)}</nav>
-          </>
-        )}
-        <div className="menu-titulo">Mi cuenta</div>
-        <div className="menu-usuario-info">
-          <span className="avatar" aria-hidden="true">{iniciales}</span>
-          <span><strong>{usuario.nombre}</strong><small>{esAdmin ? 'Equipo Sisgen' : usuario.cliente}</small></span>
-        </div>
-        <nav className="menu-grupo">
-          {BotonMenu(['clave', 'Cambiar contraseña'])}
-          <button type="button" className="menu-item" onClick={alSalir}><Icono nombre="salir" />Salir</button>
-        </nav>
       </aside>
       {menuAbierto && <div className="velo-menu" onClick={() => setMenuAbierto(false)} aria-hidden="true" />}
 
