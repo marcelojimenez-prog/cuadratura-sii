@@ -13,7 +13,9 @@ import { hayUsuarios } from './usuarios.js';
 const cfg = cargarConfig();
 abrirDb(cfg.rutaBaseDatos);
 
-if (!hayDatos()) {
+// Los datos de ejemplo son para desarrollo. En producción (NODE_ENV=production) no se cargan: la base
+// parte vacía y, si se cargaran, la empresa DEMO quedaría mezclada con las razones sociales reales.
+if (!hayDatos() && process.env.NODE_ENV !== 'production') {
   cargarDemo();
   console.log('[demo] Base vacía: se cargaron datos de ejemplo (empresa DEMO).');
 }
