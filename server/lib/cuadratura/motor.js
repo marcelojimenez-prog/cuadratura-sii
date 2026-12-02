@@ -79,6 +79,7 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
   const documentos = [];
   const alertas = [];
 
+  const EN_EL_SII = new Set([ESTADOS.OK, ESTADOS.MONTO_DISTINTO, ESTADOS.REPARO, ESTADOS.ANULADO]);
   for (const d of docsSisgen) {
     if (!d.tipo_sii || !TIPOS_A_CUADRAR.has(d.tipo_sii)) continue; // no tributario / no aplica
     const k = clave(d.tipo_sii, d.folio);
@@ -91,7 +92,10 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
     // Envío al SII según DTESERVICE (Track ID y respuesta), informado por el agente de la sucursal
     const envio = elegirEnvio(opciones.envios?.get(k), opciones.resultadosEnvio?.get(k));
     const resp = envio ? respuestaEnvio(envio) : null;
-    if (!s && resp === 'aceptado') {
+    // Aceptado según Sisgen: vale aunque una consulta anterior al SII dijera "no recibido" o "rechazado"
+    // (se republicó después); así la alerta se va apenas el agente informa la respuesta, sin esperar al SII
+    const consultaVieja = s && (s.estado === 'NO_RECIBIDO' || s.estado === 'RECHAZADO');
+    if ((!s || consultaVieja) && resp === 'aceptado') {
       // Aceptado por el SII; el Registro de Ventas se actualiza con retraso
       estado = ESTADOS.OK;
       motivo = envio.origen === 'resultado'
@@ -141,7 +145,8 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
       consultadoEn: s?.consultado_en ?? null,
       enBlanco: !!d.en_blanco,
       respaldo: d.en_blanco || d.sin_xml ? (d.respaldo ?? null) : null, // {encontrado, fuente, lineas…} o {encontrado:false}
-      sinXml: !!d.sin_xml,
+      // Si el SII ya lo tiene, el XML existió (p. ej. se republicó): no se marca "sin XML"
+      sinXml: !!d.sin_xml && !EN_EL_SII.has(estado),
       ...infoCaf(duenoDelFolio(d.tipo_sii, d.folio, d.sucursal), d.sucursal),
       // Seguimiento del envío al SII según las trazas de Sisgen (trazadte / trazabol)
       envio: envio ? {
@@ -161,6 +166,9 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
   // Documentos que el SII tiene y Sisgen no
   for (const s of docsSii) {
     if (vistos.has(clave(s.tipo_sii, s.folio))) continue;
+    // El SII respondió "no recibido" a una consulta hecha cuando el documento estaba en Sisgen y después se
+    // eliminó de Sisgen (p. ej. un documento en blanco): no está en ninguno de los dos; es un folio sin usar
+    if (s.estado === 'NO_RECIBIDO') continue;
     documentos.push({
       tipoSii: s.tipo_sii,
       tipoNombre: NOMBRES_SII[s.tipo_sii] ?? `Tipo ${s.tipo_sii}`,
@@ -303,6 +311,7 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
           alertas.push({
             ...base, nivel: 'baja', codigo: 'FOLIO_OTRO_MES', titulo: 'Folios emitidos en otro mes',
             folio: tramo.desde, folioHasta: n > 1 ? tramo.hasta : undefined,
+            fechaDesde: tramo.valor, fechaHasta: tramo.valorHasta,
             motivo: `Folio${n > 1 ? 's' : ''} ${rango} emitido${n > 1 ? 's' : ''} ` +
               (tramo.valor === tramo.valorHasta ? `con fecha ${fechaCl(tramo.valor)}`
                 : `entre el ${fechaCl(tramo.valor)} y el ${fechaCl(tramo.valorHasta)}`) + ': no faltan',
@@ -367,6 +376,8 @@ function agruparPorDocumento(alertas) {
 const TIPOS_RESUMEN_IGNORADOS = new Set([35, 38]);
 
 const sumar = (lista, campo) => lista.reduce((s, d) => s + (d[campo] ?? 0), 0);
+// El SII trabaja en pesos enteros: cada documento se redondea antes de sumar (Sisgen guarda decimales en algunas boletas exentas)
+const sumarPesos = (lista, campo) => lista.reduce((s, d) => s + Math.round(d[campo] ?? 0), 0);
 
 /**
  * Cuadre de los tipos que el SII entrega solo como resumen mensual (boletas).
@@ -376,6 +387,15 @@ const sumar = (lista, campo) => lista.reduce((s, d) => s + (d[campo] ?? 0), 0);
  *  - Si tampoco: alerta de diferencia; los documentos quedan "Sin verificar".
  * Modifica `documentos` (estado/motivo) y agrega alertas.
  */
+/** "En el SII hay 1.260 documentos más que en Sisgen, por $4.916.705" (en palabras, sin signos negativos). */
+function textoDiferencia(nSisgen, montoSisgen, nSii, montoSii) {
+  const n = Math.abs(nSisgen - nSii), monto = Math.abs(montoSisgen - montoSii);
+  const docs = `${n.toLocaleString('es-CL')} ${n === 1 ? 'documento' : 'documentos'}`;
+  if (nSii > nSisgen) return `En el SII hay ${docs} más que en Sisgen, por ${fmt(monto)}`;
+  if (nSisgen > nSii) return `En Sisgen hay ${docs} que el SII no tiene, por ${fmt(monto)}`;
+  return `Misma cantidad de documentos (${nSii.toLocaleString('es-CL')}), pero el monto difiere en ${fmt(monto)}`;
+}
+
 function cuadrarPorResumen(documentos, resumenSii, alertas) {
   const filas = [];
   for (const r of resumenSii) {
@@ -384,7 +404,7 @@ function cuadrarPorResumen(documentos, resumenSii, alertas) {
     const docs = documentos.filter((d) => d.tipoSii === r.tipo_sii && d.tipoSisgen != null);
     const fila = {
       tipoSii: r.tipo_sii, tipoNombre: nombre, modo: 'resumen',
-      sisgenDocs: docs.length, sisgenMonto: sumar(docs, 'montoSisgen'),
+      sisgenDocs: docs.length, sisgenMonto: sumarPesos(docs, 'montoSisgen'),
       siiDocs: r.tot_doc, siiMonto: r.monto_total,
     };
     filas.push(fila);
@@ -411,19 +431,28 @@ function cuadrarPorResumen(documentos, resumenSii, alertas) {
     // Candidatas a faltar: sin XML, o confirmadas "no recibidas" por la API de boletas
     const faltante = (d) => d.sinXml || (verificadaApi(d) && d.estado === ESTADOS.FALTA_EN_SII);
     const faltan = docs.filter(faltante);
-    if (faltan.length && cuadra(docs.length - faltan.length, fila.sisgenMonto - sumar(faltan, 'montoSisgen'))) {
+    if (faltan.length && cuadra(docs.length - faltan.length, fila.sisgenMonto - sumarPesos(faltan, 'montoSisgen'))) {
       fila.estado = 'CUADRA_SIN_FALTANTES';
       fila.faltantes = faltan.length;
       marcar(docs.filter((d) => !faltante(d)), ESTADOS.OK, 'Cuadra con el resumen del Registro de Ventas del SII');
       marcar(faltan, ESTADOS.FALTA_EN_SII, 'No está en el resumen del SII: el total del SII cuadra exactamente sin este documento');
       continue;
     }
+    // Aceptados por el SII consultando uno a uno (p. ej. republicados hoy) que su resumen del mes aún no suma:
+    // si sin ellos cuadra, es solo el atraso del resumen
+    const recien = docs.filter((d) => verificadaApi(d) && d.estado === ESTADOS.OK);
+    if (recien.length && cuadra(docs.length - recien.length, fila.sisgenMonto - sumarPesos(recien, 'montoSisgen'))) {
+      fila.estado = 'CUADRA';
+      marcar(docs, ESTADOS.OK, 'Cuadra con el resumen del Registro de Ventas del SII');
+      recien.forEach((d) => { d.motivo = 'Aceptado por el SII; aún no aparece en el resumen del Registro de Ventas'; });
+      continue;
+    }
     fila.estado = 'DIFERENCIA';
     alertas.push({
       nivel: 'alta', codigo: 'RESUMEN_DIFERENTE', titulo: 'Total del mes no cuadra con el SII',
       tipoSii: r.tipo_sii, tipoNombre: nombre, folio: null, sucursal: null, monto: fila.sisgenMonto - r.monto_total,
-      motivo: `Sisgen ${docs.length} docs por ${fmt(fila.sisgenMonto)} / SII ${r.tot_doc} docs por ${fmt(r.monto_total)} ` +
-        `(diferencia ${docs.length - r.tot_doc} docs, ${fmt(fila.sisgenMonto - r.monto_total)})`,
+      motivo: textoDiferencia(docs.length, fila.sisgenMonto, r.tot_doc, r.monto_total),
+      sisgenDocs: docs.length, siiDocs: r.tot_doc,
     });
   }
   return filas;

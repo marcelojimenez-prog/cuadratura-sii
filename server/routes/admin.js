@@ -7,7 +7,7 @@ import {
   adminsActivos, listarIngresos,
 } from '../usuarios.js';
 import { claveTemporal } from '../lib/auth/claves.js';
-import { listarEmpresas, getDb } from '../db.js';
+import { listarEmpresas, getDb, anotarErrorSii } from '../db.js';
 import { estadoEmpresa, filaCliente, sucursalesEstado, numeroRut, gravedadEmpresa } from '../lib/cuadratura/resumen.js';
 import { generarLlaveAgente, generarLlaveInstalacion, activarAgente } from '../agentes.js';
 import { sincronizarEmpresa } from '../lib/sii/sincronizar.js';
@@ -83,7 +83,8 @@ r.post('/empresas/:rut/consultar-sii', (req, res) => {
   const estado = { inicio: new Date().toISOString(), periodo, lineas: [], fin: null, error: null };
   consultasEnCurso.set(rut, estado);
   sincronizarEmpresa({ rut, razonSocial: emp.razon_social }, periodo, clienteRemoto(), (m) => estado.lineas.push(m))
-    .catch((e) => { estado.error = e.message; })
+    .then(() => anotarErrorSii(rut, periodo, null))
+    .catch((e) => { estado.error = e.message; anotarErrorSii(rut, periodo, e.message); })
     .finally(() => { estado.fin = new Date().toISOString(); });
   res.status(202).json({ ok: true });
 });
@@ -164,7 +165,7 @@ r.get('/clientes/:id/ficha', (req, res) => {
   const empresas = listarEmpresas().filter((e) => e.clienteId === c.id);
   const razones = empresas
     .map((e) => estadoEmpresa(e, periodo))
-    .map((x) => ({ ...x, estado: gravedadEmpresa(x), sucursales: sucursalesEstado(x.rut) }))
+    .map((x) => ({ ...x, estado: gravedadEmpresa(x), sucursales: sucursalesEstado(x.rut), agenteSii: agenteDisponible(x.rut) }))
     .sort((a, b) => numeroRut(a.rut) - numeroRut(b.rut));
   res.json({
     cliente: { id: c.id, nombre: c.nombre, activo: !!c.activo, creadoEn: c.creado_en },

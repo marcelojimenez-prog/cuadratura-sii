@@ -1,12 +1,46 @@
 // Cuadratura completa y resúmenes por razón social / cliente para las pantallas del portal.
 import {
-  docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, resumenSii, sincronizacionSii, foliosExternos, huellaDatos,
+  docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, resumenSii, sincronizacionSii, errorSii, foliosExternos, huellaDatos,
   sucursalesConLectura, ultimoFolioUsado, registradosEnOtroMes, registradosEnSuMes, enBlancoConSiiEnSuMes, enviosSii, resultadosEnvioPeriodo, respaldosDocumentos,
+  foliosEnOtrosPeriodos, ultimaVentaSucursales,
 } from '../../db.js';
 import { TIPOS_A_CUADRAR, NOMBRES_SII } from '../sisgen/tipos.js';
 import { alertasVencimiento, marcarFoliosVencidos, marcarDocumentosVencidos } from '../sii/vigenciaCaf.js';
 import { cuadrar } from './motor.js';
 import { estadoAgente } from '../../agentes.js';
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombreMes = (p) => `${MESES[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}`;
+const fechaCl = (f) => (f ? f.split('-').reverse().join('-') : '');
+
+/**
+ * Completa una alerta "emitidos en otro mes" con lo registrado en Sisgen en ese otro mes: mes, fechas,
+ * sucursal y monto. La fecha del nombre del XML es cuando se generó, no la del documento
+ * (p. ej. notas de crédito del 31-10 generadas el 01-11), así que se prefiere la de Sisgen.
+ */
+export function detallarOtroMes(a, filas) {
+  if (!filas.length) {
+    a.motivo = `Hay XML de ${a.folioHasta ? 'estos folios' : 'este folio'} en la carpeta de un mes vecino ` +
+      `(generado${a.folioHasta ? 's' : ''} el ${fechaCl(a.fechaDesde)}), pero no están en las ventas de Sisgen de ese mes`;
+    return a;
+  }
+  const periodos = [...new Set(filas.map((f) => f.periodo))].sort();
+  const fechas = filas.map((f) => f.fecha).filter(Boolean).sort();
+  const sucursales = [...new Set(filas.map((f) => f.sucursal))];
+  const n = new Set(filas.map((f) => f.folio)).size;
+  const total = a.folioHasta ? a.folioHasta - a.folio + 1 : 1;
+  const generado = a.fechaDesde;
+  a.periodoOrigen = periodos[0];
+  a.fechaDesde = fechas[0] ?? a.fechaDesde;
+  a.fechaHasta = fechas.at(-1) ?? a.fechaHasta;
+  a.sucursal = sucursales.join(', ');
+  a.monto = filas.reduce((s, f) => s + (f.total || 0), 0);
+  const fechaTxt = a.fechaDesde === a.fechaHasta ? `con fecha ${fechaCl(a.fechaDesde)}` : `con fechas del ${fechaCl(a.fechaDesde)} al ${fechaCl(a.fechaHasta)}`;
+  a.motivo = `${total === 1 ? 'Está' : 'Están'} en las ventas de ${periodos.map(nombreMes).join(' y ')}, ${fechaTxt}` +
+    (n < total ? ` (${n} de ${total} folios)` : '') +
+    (generado && generado.slice(0, 7) !== a.fechaDesde.slice(0, 7) ? `. El XML se generó el ${fechaCl(generado)}` : '') + ': no faltan';
+  return a;
+}
 
 /** Resultado completo de cuadratura de una razón social en un periodo. */
 export function calcularCuadratura(rut, periodo) {
@@ -25,6 +59,9 @@ export function calcularCuadratura(rut, periodo) {
     // Con el RCV sincronizado, todo tipo tributario se considera consultado al SII
     ...(sinc ? { tiposConsultados: TIPOS_A_CUADRAR } : {}),
   });
+  for (const a of resultado.alertas) {
+    if (a.codigo === 'FOLIO_OTRO_MES') detallarOtroMes(a, foliosEnOtrosPeriodos(rut, a.tipoSii, a.folio, a.folioHasta ?? a.folio, periodo));
+  }
   const hoy = new Date();
   const cafs = rangosCaf(rut);
   // Facturas/notas no recibidas por el SII con el CAF vencido: hay que anular el folio
@@ -34,7 +71,83 @@ export function calcularCuadratura(rut, periodo) {
   if (periodo === `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`) {
     resultado.alertas.push(...alertasVencimiento(cafs, (t, d, h) => ultimoFolioUsado(rut, t, d, h), NOMBRES_SII, hoy));
   }
-  return { rut, periodo, siiConsultadoEn: sinc?.consultado_en ?? null, ...resultado };
+  // Sucursales que aún no envían sus ventas del mes: mientras falten, el total del mes no se compara con el SII
+  // (una diferencia grande por una sucursal sin sincronizar solo asusta al cliente)
+  const sucursalesPendientes = sucursalesSinVentas(rut, periodo, hoy);
+  if (sucursalesPendientes.length) {
+    const nombres = listaNombres(sucursalesPendientes.map((x) => x.nombre));
+    for (const a of resultado.alertas) {
+      if (a.codigo !== 'RESUMEN_DIFERENTE') continue;
+      Object.assign(a, {
+        codigo: 'RESUMEN_PENDIENTE', nivel: 'baja', titulo: 'Total del mes pendiente', monto: null,
+        motivo: `Se comparará con el SII cuando lleguen las ventas de ${nombres}`,
+      });
+    }
+  }
+  // Ventas posteriores a la última consulta al SII (p. ej. las de hoy en la tarde): Sisgen tiene más documentos
+  // solo porque el SII se consultó antes. No es alerta: se comparan en la próxima consulta
+  if (sinc) {
+    const dia = sinc.consultado_en.slice(0, 10);
+    for (const a of resultado.alertas) {
+      if (a.codigo !== 'RESUMEN_DIFERENTE' || !(a.sisgenDocs > a.siiDocs)) continue;
+      const desde = docs.filter((d) => d.tipo_sii === a.tipoSii && d.fecha >= dia).length;
+      if (a.sisgenDocs - a.siiDocs > desde) continue;
+      Object.assign(a, {
+        codigo: 'RESUMEN_PENDIENTE', nivel: 'baja', titulo: 'Total del mes pendiente', monto: null,
+        motivo: `Hay ventas posteriores a la última consulta al SII (${fechaCl(dia)} a las ${sinc.consultado_en.slice(11, 16)}): se comparan en la próxima consulta`,
+      });
+    }
+  }
+  // Error del último intento de consulta, solo si es posterior a la última consulta buena
+  const err = errorSii(rut, periodo);
+  const siiError = err && (!sinc || err.intentado_en > sinc.consultado_en) ? { mensaje: err.error, en: err.intentado_en } : null;
+  return {
+    rut, periodo, siiConsultadoEn: sinc?.consultado_en ?? null, siiError, sucursalesPendientes,
+    plazoIva: plazoIva(periodo), declarado: mesDeclarado(periodo, hoy), ...resultado,
+  };
+}
+
+// ---------- Plazo del IVA ----------
+// El IVA de un mes se declara y paga (F29) hasta el día 20 del mes siguiente. Hasta esa fecha las alertas
+// son lo importante (aún se puede corregir); después el mes queda "declarado" y, para el cliente, sus
+// alertas son solo informativas (corregir significaría rectificar el F29).
+export const DIA_PLAZO_IVA = 20;
+
+/** Fecha límite (YYYY-MM-DD) para declarar el IVA del periodo. */
+export function plazoIva(periodo) {
+  const [a, m] = periodo.split('-').map(Number);
+  const sig = new Date(a, m, DIA_PLAZO_IVA);
+  return sig.toLocaleDateString('sv-SE');
+}
+
+/** true si ya pasó el plazo del IVA del periodo. */
+export const mesDeclarado = (periodo, hoy = new Date()) => hoy.toLocaleDateString('sv-SE') > plazoIva(periodo);
+
+/** Mes con que abre el inicio: hasta el día 20 el anterior (el que hay que declarar), si tiene ventas. */
+export function periodoPorDefecto(e, hoy = new Date()) {
+  const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1).toLocaleDateString('sv-SE').slice(0, 7);
+  if (!mesDeclarado(anterior, hoy) && e.periodos.includes(anterior)) return anterior;
+  return e.ultimoPeriodoSisgen ?? e.periodos[0] ?? null;
+}
+
+const DIAS_TOLERANCIA = 2; // un local puede cerrar el domingo o un feriado
+const ymd = (d) => d.toLocaleDateString('sv-SE');
+const listaNombres = (n) => (n.length > 1 ? `${n.slice(0, -1).join(', ')} y ${n.at(-1)}` : n[0]);
+
+/**
+ * Sucursales que vendían (en este mes o los 2 anteriores) pero cuya última venta recibida es anterior al
+ * final del mes (o a hoy, si es el mes en curso), con 2 días de tolerancia.
+ */
+export function sucursalesSinVentas(rut, periodo, hoy = new Date()) {
+  const [a, m] = periodo.split('-').map(Number);
+  const desde = ymd(new Date(a, m - 3, 1)).slice(0, 7);
+  const finMes = new Date(a, m, 0);
+  const limite = new Date(Math.min(finMes, hoy));
+  limite.setDate(limite.getDate() - DIAS_TOLERANCIA);
+  const corte = ymd(limite);
+  return ultimaVentaSucursales(rut, desde, periodo)
+    .filter((x) => x.ultima_venta < corte)
+    .map((x) => ({ nombre: x.nombre, ultimaVenta: x.ultima_venta }));
 }
 
 /**
@@ -64,6 +177,10 @@ export function ajustarOtrosMeses(rut, periodo, docs, otrosMeses) {
 const cache = new Map();
 
 /** Cifras del periodo de una razón social (lo que muestran la tabla de clientes y la ficha). */
+/** Alertas principales (igual que esDeDocumento en Alertas.jsx): no las de rangos de folios ni las informativas. */
+export const esPrincipal = (a) => a.codigo === 'RESUMEN_DIFERENTE' || (a.nivel !== 'baja' && a.folio != null && !a.folioHasta
+  && !['SALTO_FOLIO', 'FOLIO_OTRO_MES', 'FOLIOS_FUERA_DE_SISGEN'].includes(a.codigo));
+
 export function resumenPeriodo(rut, periodo) {
   const clave = `${rut}|${periodo}`;
   const huella = huellaDatos(rut, periodo);
@@ -72,6 +189,7 @@ export function resumenPeriodo(rut, periodo) {
   const c = calcularCuadratura(rut, periodo);
   const valor = {
     siiConsultadoEn: c.siiConsultadoEn,
+    siiError: c.siiError,
     documentos: c.resumen.documentos,
     montoTotal: c.resumen.montoTotal,
     ok: c.resumen.porEstado.OK,
@@ -79,15 +197,20 @@ export function resumenPeriodo(rut, periodo) {
     conProblemas: c.resumen.documentos - c.resumen.porEstado.OK - c.resumen.porEstado.SIN_VERIFICAR,
     urgentes: c.alertas.filter((a) => a.nivel === 'alta').length,
     alertas: c.alertas.filter((a) => a.nivel !== 'baja').length,
+    // Lo mismo que cuenta la pestaña "Qué revisar": documentos con problemas y el total del mes que no cuadra
+    porRevisar: c.alertas.filter(esPrincipal).length,
   };
   cache.set(clave, { huella, valor });
   return valor;
 }
 
 /** Estado de una razón social en el periodo pedido (o en su último periodo con datos). */
-export function estadoEmpresa(e, periodo = null) {
-  const p = periodo ?? e.ultimoPeriodoSisgen ?? e.periodos[0] ?? null;
-  const base = { rut: e.rut, razonSocial: e.razonSocial, cliente: e.cliente, esDemo: e.esDemo, sucursales: e.sucursales.length, periodo: p };
+export function estadoEmpresa(e, periodo = null, { porDefecto = false } = {}) {
+  const p = periodo ?? (porDefecto ? periodoPorDefecto(e) : e.ultimoPeriodoSisgen ?? e.periodos[0] ?? null);
+  const base = {
+    rut: e.rut, razonSocial: e.razonSocial, cliente: e.cliente, esDemo: e.esDemo, sucursales: e.sucursales.length, periodo: p,
+    ...(p ? { plazoIva: plazoIva(p), declarado: mesDeclarado(p) } : {}),
+  };
   if (!p || !e.periodos.includes(p)) return { ...base, sinDatos: true };
   return { ...base, ...resumenPeriodo(e.rut, p) };
 }

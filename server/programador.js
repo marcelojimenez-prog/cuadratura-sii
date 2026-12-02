@@ -1,14 +1,18 @@
 // Tareas automáticas del portal (para que nadie tenga que actualizar a mano):
-//  - Cada hora: consulta al SII del mes en curso (y del anterior los primeros 10 días).
+//  - Cada 15 minutos, antes que nada: consulta al SII del mes en curso (y del anterior los primeros
+//    10 días) de todas las razones sociales.
 //  - Cada noche: consulta al SII de todos los meses que se cuadran (según la vigencia de los folios
 //    de facturas y notas: desde la autorización del CAF vigente más antiguo) y reimporta por red las
 //    sucursales que tienen ruta de datos (las que usan el agente envían sus ventas solas).
+//  - La revisión nocturna y los meses antiguos nunca consultados avanzan de a poco (unos minutos por
+//    ronda), para que con muchos clientes no atrasen la consulta del mes en curso.
 // Cada razón social consulta con el certificado de este equipo (si está configurado) o con el suyo
 // propio a través de su agente. Se ejecuta de a una tarea, sin bloquear el portal.
+// Cada intento fallido queda anotado por mes (la cuadratura muestra el error en vez de "aún no se ha consultado").
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { cargarConfig, RAIZ } from './config.js';
-import { getDb, rangosCaf } from './db.js';
+import { getDb, rangosCaf, anotarErrorSii } from './db.js';
 import { sincronizarEmpresa } from './lib/sii/sincronizar.js';
 import { clienteRemoto } from './lib/sii/clientes.js';
 import { agenteDisponible } from './lib/sii/remoto.js';
@@ -16,9 +20,14 @@ import { mesesACuadrar } from './lib/sii/vigenciaCaf.js';
 import { fijarConsultaPeriodo } from './correcciones.js';
 
 const HORA_NOCTURNA = 3;
+// Tiempo por ronda para la revisión nocturna y los meses antiguos (lo que falte sigue en la próxima ronda)
+const PRESUPUESTO_MS = 10 * 60 * 1000;
+// Un mes antiguo que falló no se reintenta en cada ronda (no debe ocupar la fila una y otra vez)
+const HORAS_REINTENTO = 6;
 let ocupado = false;
 let ultimaNocturna = null;
 let ultimaCompleta = 0;
+let colaNocturna = []; // meses pendientes de la revisión nocturna: { emp, periodo }
 
 const periodo = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 function periodosRecientes(ahora = new Date()) {
@@ -39,31 +48,57 @@ function correr(script, args) {
 
 const log = (m) => console.log(`[auto ${new Date().toLocaleString('sv-SE')}] ${m}`);
 
+/** Mensaje de error de una corrida de sincronizar-sii.js (su línea "✗ …", o la última línea con texto). */
+export function errorDeSalida(salida, codigo) {
+  const lineas = String(salida ?? '').split('\n').map((l) => l.trim()).filter(Boolean).reverse();
+  const marcada = lineas.find((l) => l.startsWith('✗'));
+  return (marcada ? marcada.replace(/^✗\s*/, '') : lineas[0]) || `terminó con código ${codigo}`;
+}
+
 /** Consulta al SII de una razón social en los periodos indicados (local o vía agente). */
-async function consultarEmpresa(emp, periodos, conCertificadoLocal, { barrido = true } = {}) {
+async function consultarEmpresa(emp, periodos, conCertificadoLocal, { barrido = true, limite = Infinity } = {}) {
   for (const p of periodos) {
+    if (Date.now() > limite) return;
     // Con agente conectado se consulta con el certificado del servidor del cliente; el certificado por red, solo si no hay agente
     if (conCertificadoLocal.has(emp.rut) && !agenteDisponible(emp.rut)) {
       const r = await correr('sincronizar-sii.js', [p, emp.rut, ...(barrido ? [] : ['--rapido'])]);
       log(`SII ${emp.razon_social} ${p}: ${r.codigo === 0 ? 'ok' : `error (código ${r.codigo})`}`);
       if (r.codigo !== 0) console.log(r.salida.split('\n').slice(-8).join('\n'));
+      anotarErrorSii(emp.rut, p, r.codigo === 0 ? null : errorDeSalida(r.salida, r.codigo));
     } else if (agenteDisponible(emp.rut)) {
       try {
         await sincronizarEmpresa({ rut: emp.rut, razonSocial: emp.razon_social }, p, clienteRemoto(), () => {}, { barrido });
         log(`SII ${emp.razon_social} ${p} (vía agente): ok`);
+        anotarErrorSii(emp.rut, p, null);
       } catch (e) {
         log(`SII ${emp.razon_social} ${p} (vía agente): error ${e.message}`);
+        anotarErrorSii(emp.rut, p, e.message);
       }
     }
   }
 }
 
-async function consultarSii({ todosLosMeses = false, barrido = true } = {}) {
-  const cfg = cargarConfig();
-  const empresas = getDb().prepare('SELECT rut, razon_social FROM empresas WHERE es_demo = 0').all();
-  const conCertificadoLocal = new Set(cfg.empresas.filter((e) => e.certificado?.rutaPfx).map((e) => e.rut));
-  for (const emp of empresas) {
-    await consultarEmpresa(emp, todosLosMeses ? mesesACuadrar(rangosCaf(emp.rut)) : periodosRecientes(), conCertificadoLocal, { barrido });
+const certificadosLocales = () => new Set(cargarConfig().empresas.filter((e) => e.certificado?.rutaPfx).map((e) => e.rut));
+const empresasReales = () => getDb().prepare('SELECT rut, razon_social FROM empresas WHERE es_demo = 0').all();
+
+/** Mes en curso (y el anterior los primeros 10 días) de todas las razones sociales. */
+async function consultarSii({ barrido = true } = {}) {
+  const conCertificadoLocal = certificadosLocales();
+  for (const emp of empresasReales()) await consultarEmpresa(emp, periodosRecientes(), conCertificadoLocal, { barrido });
+}
+
+/** Revisión nocturna: los meses que se cuadran de cada razón social (sin los recientes, que se consultan cada ronda). */
+export function armarColaNocturna(empresas, cafsDe, hoy = new Date()) {
+  const recientes = new Set(periodosRecientes(hoy));
+  return empresas.flatMap((emp) => mesesACuadrar(cafsDe(emp.rut), hoy).filter((p) => !recientes.has(p)).map((p) => ({ emp, periodo: p })));
+}
+
+/** Avanza la revisión nocturna hasta el límite de tiempo; lo que falte sigue en la próxima ronda. */
+async function avanzarColaNocturna(limite) {
+  const conCertificadoLocal = certificadosLocales();
+  while (colaNocturna.length && Date.now() <= limite) {
+    const { emp, periodo: p } = colaNocturna.shift();
+    await consultarEmpresa(emp, [p], conCertificadoLocal);
   }
 }
 
@@ -72,20 +107,22 @@ const MESES_ANTIGUOS_POR_HORA = 12;
 
 /**
  * Meses antiguos (con ventas de Sisgen) que nunca se han consultado al SII: se consultan una vez,
- * de a pocos por hora y del más nuevo al más antiguo.
+ * de a pocos por ronda y del más nuevo al más antiguo. Los que fallaron se reintentan cada pocas horas.
  */
-async function consultarMesesAntiguos() {
-  const cfg = cargarConfig();
-  const conCertificadoLocal = new Set(cfg.empresas.filter((e) => e.certificado?.rutaPfx).map((e) => e.rut));
-  const empresas = getDb().prepare('SELECT rut, razon_social FROM empresas WHERE es_demo = 0').all();
-  for (const emp of empresas) {
+async function consultarMesesAntiguos(limite) {
+  const conCertificadoLocal = certificadosLocales();
+  for (const emp of empresasReales()) {
+    if (Date.now() > limite) return;
     if (!conCertificadoLocal.has(emp.rut) && !agenteDisponible(emp.rut)) continue;
     const pendientes = getDb().prepare(
       `SELECT DISTINCT d.periodo FROM docs_sisgen d
-        WHERE d.rut_emisor = ? AND d.periodo >= '2017-05' AND NOT EXISTS (SELECT 1 FROM sii_sincronizaciones s WHERE s.rut_emisor = d.rut_emisor AND s.periodo = d.periodo)
+        WHERE d.rut_emisor = ? AND d.periodo >= '2017-05'
+          AND NOT EXISTS (SELECT 1 FROM sii_sincronizaciones s WHERE s.rut_emisor = d.rut_emisor AND s.periodo = d.periodo)
+          AND NOT EXISTS (SELECT 1 FROM sii_errores x WHERE x.rut_emisor = d.rut_emisor AND x.periodo = d.periodo
+                            AND x.intentado_en > datetime('now', 'localtime', '-${HORAS_REINTENTO} hours'))
         ORDER BY d.periodo DESC LIMIT ?`
     ).all(emp.rut, MESES_ANTIGUOS_POR_HORA).map((r) => r.periodo);
-    if (pendientes.length) await consultarEmpresa(emp, pendientes, conCertificadoLocal);
+    if (pendientes.length) await consultarEmpresa(emp, pendientes, conCertificadoLocal, { limite });
   }
 }
 
@@ -93,10 +130,8 @@ async function consultarMesesAntiguos() {
 export async function consultarPeriodo(rut, p) {
   const emp = getDb().prepare('SELECT rut, razon_social FROM empresas WHERE rut = ?').get(rut);
   if (!emp) return;
-  const cfg = cargarConfig();
-  const conCertificadoLocal = new Set(cfg.empresas.filter((e) => e.certificado?.rutaPfx).map((e) => e.rut));
   log(`Documento corregido en ${emp.razon_social} ${p}: consultando al SII`);
-  await consultarEmpresa(emp, [p], conCertificadoLocal);
+  await consultarEmpresa(emp, [p], certificadosLocales());
 }
 
 /** Consulta inmediata de todos los meses que se cuadran (al conectarse un agente por primera vez). */
@@ -127,19 +162,23 @@ async function tick() {
   if (ocupado) return;
   ocupado = true;
   try {
+    // 1. Siempre primero el mes en curso; la revisión completa de boletas, una vez por hora
+    const completa = Date.now() - ultimaCompleta >= 55 * 60 * 1000;
+    if (completa) ultimaCompleta = Date.now();
+    await consultarSii({ barrido: completa });
+    // 2. A las 3:00 se reimporta por red y se arma la revisión nocturna de todos los meses que se cuadran
     const ahora = new Date();
     const hoy = ahora.toDateString();
     if (ahora.getHours() === HORA_NOCTURNA && ultimaNocturna !== hoy) {
       ultimaNocturna = hoy;
       await importarPorRed();
-      await consultarSii({ todosLosMeses: true });
-    } else {
-      // Cada 15 minutos el mes en curso; la revisión completa de boletas, una vez por hora
-      const completa = Date.now() - ultimaCompleta >= 55 * 60 * 1000;
-      if (completa) ultimaCompleta = Date.now();
-      await consultarSii({ barrido: completa });
+      colaNocturna = armarColaNocturna(empresasReales(), rangosCaf);
+      log(`Revisión nocturna: ${colaNocturna.length} meses por consultar al SII`);
     }
-    await consultarMesesAntiguos();
+    // 3. Con el tiempo de esta ronda: la revisión nocturna y, terminada esta, los meses antiguos nunca consultados
+    const limite = Date.now() + PRESUPUESTO_MS;
+    await avanzarColaNocturna(limite);
+    if (!colaNocturna.length) await consultarMesesAntiguos(limite);
   } catch (e) {
     log(`Error: ${e.message}`);
   } finally {
@@ -150,7 +189,7 @@ async function tick() {
 /** Inicia las tareas automáticas: primera consulta a los 2 minutos, luego cada 15 minutos. */
 export function iniciarProgramador({ minutos = 15 } = {}) {
   fijarConsultaPeriodo(consultarPeriodo);
-  log(`Tareas automáticas activas: consulta al SII del mes en curso cada ${minutos} min (revisión completa de boletas cada hora); a las ${HORA_NOCTURNA}:00 todos los meses que se cuadran.`);
+  log(`Tareas automáticas activas: consulta al SII del mes en curso cada ${minutos} min (revisión completa de boletas cada hora); a las ${HORA_NOCTURNA}:00 todos los meses que se cuadran, de a poco.`);
   setTimeout(tick, 2 * 60 * 1000);
   setInterval(tick, minutos * 60 * 1000);
 }

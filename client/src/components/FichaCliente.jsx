@@ -161,7 +161,7 @@ function RazonSocial({ e, abrir, generarLlave }) {
               {e.estado === 'urgente' ? `${e.urgentes} ${e.urgentes === 1 ? 'alerta urgente' : 'alertas urgentes'}`
                 : e.estado === 'revisar' ? `${e.alertas} por revisar` : est.texto}
             </span>
-            {e.sucursales.some((s) => s.agente?.activo) && <ConsultarSii rut={e.rut} periodo={e.periodo} />}
+            {(e.agenteSii || e.sucursales.some((s) => s.agente?.activo)) && <ConsultarSii rut={e.rut} periodo={e.periodo} />}
             <button type="button" className="btn btn-sm btn-primary boton-marca" disabled={e.sinDatos} onClick={() => abrir(e.rut, e.periodo)}>
               Ver cuadratura
             </button>

@@ -92,3 +92,16 @@ test('estado consultado al SII (QueryEstDte) a estado interno', async () => {
   assert.equal(estadoDesdeQuery('ANC').estado, 'ANULADO');
   assert.equal(estadoDesdeQuery('DNK').estado, 'REPARO');
 });
+
+test('detallarOtroMes: usa el mes, fecha y sucursal de Sisgen, no la fecha del XML', async () => {
+  const { detallarOtroMes } = await import('../lib/cuadratura/resumen.js');
+  const a = detallarOtroMes({ codigo: 'FOLIO_OTRO_MES', tipoSii: 61, folio: 10, folioHasta: 12, fechaDesde: '2026-11-01', fechaHasta: '2026-11-01' }, [
+    { periodo: '2026-10', folio: 10, fecha: '2026-10-30', total: 100, sucursal: 'Centro' },
+    { periodo: '2026-10', folio: 11, fecha: '2026-10-31', total: 50, sucursal: 'Centro' },
+    { periodo: '2026-10', folio: 12, fecha: '2026-10-31', total: 25, sucursal: 'Centro' },
+  ]);
+  assert.equal(a.periodoOrigen, '2026-10');
+  assert.equal(a.sucursal, 'Centro');
+  assert.equal(a.monto, 175);
+  assert.match(a.motivo, /ventas de octubre 2026, con fechas del 30-10-2026 al 31-10-2026\. El XML se generó el 01-11-2026: no faltan/);
+});

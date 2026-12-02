@@ -224,3 +224,35 @@ test('facturas solo con total del mes: las consultadas al SII (QueryEstDte) cons
   assert.equal(estadoDe(r, 2), ESTADOS.FALTA_EN_SII);
   assert.equal(estadoDe(r, 3), ESTADOS.SIN_VERIFICAR);
 });
+
+test('factura republicada: lo que el SII ya tiene no queda "sin XML", y la aceptación de Sisgen gana a una consulta vieja', () => {
+  const sinXml = { ...sg(33, 1, 1000), sin_xml: 1 };
+  const r1 = cuadrar([sinXml], [si(33, 1, 1000, 'ACEPTADO')]);
+  assert.equal(estadoDe(r1, 1), ESTADOS.OK);
+  assert.equal(r1.documentos[0].sinXml, false);
+  assert.ok(!r1.alertas.some((a) => a.codigo === 'SIN_XML'));
+
+  // Antes el SII dijo "no recibido"; después se republicó y Sisgen trae la aceptación
+  const envios = new Map([['33-1', { track_id: '123', estado_sii: 'EPR', detalle_sii: 'Aceptado' }]]);
+  const r2 = cuadrar([sinXml], [si(33, 1, 0, 'NO_RECIBIDO')], { envios });
+  assert.equal(estadoDe(r2, 1), ESTADOS.OK);
+  assert.ok(!r2.alertas.some((a) => a.codigo === 'SIN_XML' || a.codigo === 'FALTA_EN_SII'));
+});
+
+test('total del mes de boletas: redondea los decimales de Sisgen y no alerta por un aceptado que el resumen aún no suma', () => {
+  const bx = (folio, total, extra = {}) => ({ ...sg(41, folio, total), tipo_sisgen: 'BX', ...extra });
+  const resumen = (tot_doc, monto_total) => [{ tipo_sii: 41, tipo_ingreso: 'RESUMEN', tot_doc, monto_total }];
+  // 3078,45 + 6156,89 -> el SII suma 3078 + 6157
+  let r = cuadrar([bx(1, 3078.45), bx(2, 6156.89)], [], { resumenSii: resumen(2, 9235) });
+  assert.ok(!r.alertas.some((a) => a.codigo === 'RESUMEN_DIFERENTE'));
+  // El folio 3 se republicó y el SII lo confirmó uno a uno; el resumen del mes aún no lo suma
+  r = cuadrar([bx(1, 1000), bx(2, 2000), bx(3, 500)], [si(41, 3, 500, 'ACEPTADO')].map((x) => ({ ...x, fuente: 'API_BOLETA' })),
+    { resumenSii: resumen(2, 3000) });
+  assert.ok(!r.alertas.some((a) => a.codigo === 'RESUMEN_DIFERENTE'));
+});
+
+test('folio que el SII dijo "no recibido" y luego se eliminó de Sisgen: no aparece como "está en el SII"', () => {
+  const r = cuadrar([sg(39, 1, 1000), sg(39, 3, 1000)], [si(39, 2, 0, 'NO_RECIBIDO')]);
+  assert.ok(!r.documentos.some((d) => d.folio === 2));
+  assert.ok(!r.alertas.some((a) => a.codigo === 'SOLO_EN_SII'));
+});
