@@ -6,11 +6,14 @@ const NOMBRE = {
   61: 'Nota de Crédito Electrónica', 110: 'Factura de Exportación Electrónica',
 };
 
+// "2026-12-02 10:15:00" -> "02-12-2026 a las 10:15"
+const fechaHora = (t) => t.slice(0, 16).split(' ').map((p, i) => (i ? p : p.split('-').reverse().join('-'))).join(' a las ');
+
 /**
  * Resumen del mes al estilo del Registro de Compras y Ventas del SII: una fila por tipo de documento
  * con sus montos. Al hacer clic en un tipo se ve el detalle de sus documentos.
  */
-export default function Resumen({ datos, irAAlertas, irADocumentos }) {
+export default function Resumen({ informativo = false, datos, irAAlertas, irADocumentos }) {
   // Montos por tipo según Sisgen (lo emitido), y cuántos de ellos están en el SII
   const porTipo = new Map();
   for (const d of datos.documentos) {
@@ -31,14 +34,18 @@ export default function Resumen({ datos, irAAlertas, irADocumentos }) {
   return (
     <>
       {datos.siiConsultadoEn && (noEnSii > 0 || alertas > 0) && (
-        <div className="linea-aviso mb-2">
+        <div className={`linea-aviso mb-2 ${informativo ? 'gris' : ''}`}>
           {noEnSii > 0
             ? <>{numero(noEnSii)} {noEnSii === 1 ? 'documento no está' : 'documentos no están'} en el SII.</>
             : <>{numero(alertas)} {alertas === 1 ? 'alerta' : 'alertas'} por revisar.</>}
           {' '}<button type="button" className="btn btn-link p-0 align-baseline" onClick={irAAlertas}>Ver</button>
         </div>
       )}
-      {!datos.siiConsultadoEn && <div className="linea-aviso gris mb-2">Este mes aún no se ha consultado al SII.</div>}
+      {datos.siiError
+        ? <div className="linea-aviso mb-2">
+            {datos.siiConsultadoEn ? 'La última consulta al SII' : 'La consulta al SII de este mes'} falló el {fechaHora(datos.siiError.en)}: {datos.siiError.mensaje}
+          </div>
+        : !datos.siiConsultadoEn && <div className="linea-aviso gris mb-2">Este mes aún no se ha consultado al SII.</div>}
 
       <div className="table-responsive">
         <table className="table tabla-rcv mb-1">
@@ -78,7 +85,7 @@ export default function Resumen({ datos, irAAlertas, irADocumentos }) {
           </tbody>
         </table>
       </div>
-      {datos.siiConsultadoEn && <div className="small text-secondary">Consultado al SII el {datos.siiConsultadoEn.slice(0, 16).split(' ').map((p, i) => (i ? p : p.split('-').reverse().join('-'))).join(' a las ')}</div>}
+      {datos.siiConsultadoEn && <div className="small text-secondary">Consultado al SII el {fechaHora(datos.siiConsultadoEn)}</div>}
     </>
   );
 }

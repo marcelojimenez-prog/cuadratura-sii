@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { listarEmpresas } from '../db.js';
+import { listarEmpresas, ventasPorMes } from '../db.js';
 import { calcularCuadratura, estadoEmpresa } from '../lib/cuadratura/resumen.js';
 import { documentoConSucursal, getDb, respaldoDocumento, comprasPeriodo, rutaCompra, historialEnvio, docSisgen, guardarDocsSii } from '../db.js';
 import { clienteLocal } from '../lib/sii/clientes.js';
@@ -53,12 +53,34 @@ r.get('/respaldo/:rut/:tipo/:folio', (req, res) => {
  * Página de inicio: estado de todas las razones sociales visibles para el usuario en un periodo
  * (por defecto, el último periodo con datos de cada una).
  */
+/** Los 12 periodos (YYYY-MM) que terminan en el indicado, del más antiguo al más nuevo. */
+export function ultimos12(hasta) {
+  const [a, m] = hasta.split('-').map(Number);
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(a, m - 12 + i, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+}
+
 r.get('/inicio', (req, res) => {
   const periodo = /^\d{4}-\d{2}$/.test(req.query.periodo ?? '') ? req.query.periodo : null;
   const empresas = listarEmpresas(rutsPermitidos(req.usuario));
-  const filas = empresas.map((e) => estadoEmpresa(e, periodo));
+  // Sin mes elegido, cada razón social abre en el mes que hay que declarar (hasta el día 20) o en su último mes
+  const filas = empresas.map((e) => estadoEmpresa(e, periodo, { porDefecto: true }));
   const periodos = [...new Set(empresas.flatMap((e) => e.periodos))].sort().reverse();
-  res.json({ periodo, periodos, empresas: filas });
+  // Clientes: venta de los últimos 12 meses de cada razón social para el gráfico, hasta el mes elegido o, si no
+  // se eligió, hasta el último mes con datos de esa razón social (el mismo que muestra su tarjeta)
+  let ventas = null;
+  if (req.usuario.rol !== 'admin') {
+    ventas = empresas.flatMap((e) => {
+      const hasta = periodo ?? filas.find((f) => f.rut === e.rut)?.periodo;
+      if (!hasta) return [];
+      const lista = ultimos12(hasta);
+      const porMes = ventasPorMes(e.rut, lista[0], hasta);
+      return [{ rut: e.rut, razonSocial: e.razonSocial, meses: lista.map((p) => porMes.get(p) ?? { periodo: p, monto: 0, documentos: 0 }) }];
+    });
+  }
+  res.json({ periodo, periodos, empresas: filas, ventas });
 });
 
 /**
@@ -72,14 +94,17 @@ r.get('/buscar/:rut', (req, res) => {
   const q = req.query;
   const fecha = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? v : null);
   const entero = (v) => (/^\d{1,10}$/.test(v ?? '') ? Number(v) : null);
-  const tipo = entero(q.tipo), folio = entero(q.folio), desde = fecha(q.desde), hasta = fecha(q.hasta);
+  const tipo = entero(q.tipo), desde = fecha(q.desde), hasta = fecha(q.hasta);
+  // Folio exacto ("36941") o rango ("36941-36946")
+  const [folio, folioHasta] = /^\d{1,10}-\d{1,10}$/.test(q.folio ?? '') ? q.folio.split('-').map(Number) : [entero(q.folio), null];
   const texto = String(q.texto ?? '').trim().slice(0, 60);
   const sucursal = entero(q.sucursal);
   const pagina = Math.max(0, entero(q.pagina) ?? 0);
   const POR_PAGINA = 100;
   const filtros = [], args = [];
   if (tipo) { filtros.push('tipo_sii = ?'); args.push(tipo); }
-  if (folio) { filtros.push('folio = ?'); args.push(folio); }
+  if (folio && folioHasta) { filtros.push('folio BETWEEN ? AND ?'); args.push(Math.min(folio, folioHasta), Math.max(folio, folioHasta)); }
+  else if (folio) { filtros.push('folio = ?'); args.push(folio); }
   if (sucursal) { filtros.push('sucursal_id = ?'); args.push(sucursal); }
   if (desde) { filtros.push('fecha >= ?'); args.push(desde); }
   if (hasta) { filtros.push('fecha <= ?'); args.push(hasta); }
@@ -161,7 +186,7 @@ r.post('/estado-sii/:rut/:tipo/:folio', async (req, res) => {
 r.get('/compras/:rut/:periodo', (req, res) => {
   const { rut, periodo } = req.params;
   if (!/^\d{4}-\d{2}$/.test(periodo)) return res.status(400).json({ error: 'Periodo debe ser YYYY-MM' });
-  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  if (req.usuario.rol !== 'admin' || !puedeVer(req.usuario, rut)) return noEncontrado(res); // compras: solo el equipo Sisgen
   res.json({ rut, periodo, documentos: comprasPeriodo(rut, periodo) });
 });
 

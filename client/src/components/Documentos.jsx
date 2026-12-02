@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, pesos, numero, fecha, ESTADO_INFO, descargarCsv } from '../util.js';
 import { urlDocumentoEnBlanco } from './DocumentoEnBlanco.jsx';
 
-const POR_PAGINA = 100;
+const TAMANOS = [25, 50, 75, 100];
+// Cantidad por página elegida por el usuario (se recuerda en este navegador)
+const leerPorPagina = () => { try { const n = Number(localStorage.getItem('detalle-por-pagina')); return TAMANOS.includes(n) ? n : 25; } catch { return 25; } };
 
 /** URL de descarga del XML o PDF; null si el documento no tiene archivos (sin XML o solo en el SII). */
 export function urlArchivo(rut, d, formato) {
@@ -51,6 +53,7 @@ function cumpleEstado(d, filtro) {
 export default function Documentos({ datos, filtroInicial }) {
   const [f, setF] = useState(VACIO);
   const [pagina, setPagina] = useState(0);
+  const [porPagina, setPorPagina] = useState(leerPorPagina);
   const [detalle, setDetalle] = useState(null);
 
   useEffect(() => {
@@ -59,7 +62,7 @@ export default function Documentos({ datos, filtroInicial }) {
       setF({ ...VACIO, ...resto });
     }
   }, [filtroInicial]);
-  useEffect(() => setPagina(0), [f, datos]);
+  useEffect(() => setPagina(0), [f, datos, porPagina]);
 
   const docs = datos.documentos;
   const sucursales = useMemo(() => [...new Set(docs.map((d) => d.sucursal).filter(Boolean))].sort(), [docs]);
@@ -77,9 +80,22 @@ export default function Documentos({ datos, filtroInicial }) {
     );
   }, [docs, f]);
 
-  const paginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
-  const vista = filtrados.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
+  const paginas = Math.max(1, Math.ceil(filtrados.length / porPagina));
+  const vista = filtrados.slice(pagina * porPagina, (pagina + 1) * porPagina);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  // Conteo y cambio de página: van arriba y abajo de la tabla
+  const conteo = (
+    <span className="text-secondary">
+      {filtrados.length ? `${numero(pagina * porPagina + 1)} a ${numero(pagina * porPagina + vista.length)} de ` : ''}{numero(filtrados.length)} documentos
+    </span>
+  );
+  const navegacion = (
+    <div className="btn-group btn-group-sm">
+      <button className="btn btn-outline-secondary" disabled={pagina === 0} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+      <span className="btn btn-outline-secondary disabled">{pagina + 1} / {paginas}</span>
+      <button className="btn btn-outline-secondary" disabled={pagina >= paginas - 1} onClick={() => setPagina(pagina + 1)}>Siguiente</button>
+    </div>
+  );
 
   const exportar = () =>
     descargarCsv(`cuadratura_${datos.rut}_${datos.periodo}.csv`, filtrados, [
@@ -138,6 +154,18 @@ export default function Documentos({ datos, filtroInicial }) {
             <button className="btn btn-sm btn-primary" onClick={exportar}>Exportar</button>
           </div>
         </div>
+        <div className="d-flex flex-wrap align-items-center gap-2 mt-2 small">
+          <label className="d-flex align-items-center gap-2 mb-0 text-secondary">
+            Mostrar
+            <select className="form-select form-select-sm w-auto" value={porPagina} aria-label="Documentos por página"
+              onChange={(e) => { const n = Number(e.target.value); setPorPagina(n); try { localStorage.setItem('detalle-por-pagina', String(n)); } catch { /* sin almacenamiento */ } }}>
+              {TAMANOS.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+            documentos por página
+          </label>
+          <span className="ms-auto">{conteo}</span>
+          {navegacion}
+        </div>
       </div>
 
       <div className="table-responsive">
@@ -175,12 +203,8 @@ export default function Documentos({ datos, filtroInicial }) {
       </div>
 
       <div className="card-footer bg-transparent d-flex justify-content-between align-items-center small">
-        <span className="text-secondary">{numero(filtrados.length)} documentos</span>
-        <div className="btn-group btn-group-sm">
-          <button className="btn btn-outline-secondary" disabled={pagina === 0} onClick={() => setPagina(pagina - 1)}>Anterior</button>
-          <span className="btn btn-outline-secondary disabled">{pagina + 1} / {paginas}</span>
-          <button className="btn btn-outline-secondary" disabled={pagina >= paginas - 1} onClick={() => setPagina(pagina + 1)}>Siguiente</button>
-        </div>
+        {conteo}
+        {navegacion}
       </div>
 
       {detalle && <Detalle d={detalle} rut={datos.rut} cerrar={() => setDetalle(null)} />}

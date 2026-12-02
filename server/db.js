@@ -358,6 +358,19 @@ function migrar(d) {
     d.exec('DROP TABLE xml_documentos_v1');
   }
   d.exec('CREATE INDEX IF NOT EXISTS ix_xml_fecha ON xml_documentos (rut_emisor, fecha);');
+  // Búsquedas de un documento por tipo y folio en todos los meses (folios de otro mes, buscar documento…)
+  // y de los XML de meses vecinos por razón social: sin estos índices se recorren millones de filas.
+  // La primera vez que se crean tarda unos segundos (una sola vez).
+  d.exec('CREATE INDEX IF NOT EXISTS ix_sisgen_folio ON docs_sisgen (rut_emisor, tipo_sii, folio);');
+  d.exec('CREATE INDEX IF NOT EXISTS ix_xml_otros_rut ON xml_otros_meses (rut_empresa, periodo);');
+  // Último intento fallido de consultar al SII un periodo (para mostrar por qué no se ha consultado)
+  d.exec(`CREATE TABLE IF NOT EXISTS sii_errores (
+    rut_emisor   TEXT NOT NULL,
+    periodo      TEXT NOT NULL,
+    error        TEXT NOT NULL,
+    intentado_en TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (rut_emisor, periodo)
+  );`);
 }
 
 /** Ruta (relativa a la carpeta xml) donde se guarda el XML comprimido de un documento. */
@@ -411,8 +424,15 @@ export function listarEmpresas(soloRuts = null) {
     .all()
     .filter((e) => !soloRuts || soloRuts.has(e.rut));
   const sucs = d.prepare('SELECT id, codigo, nombre FROM sucursales WHERE rut_empresa = ? ORDER BY nombre');
+  // Meses con ventas de Sisgen: se salta de mes en mes por el índice (rut_emisor, periodo) en vez de
+  // recorrer los millones de documentos (con 200 clientes, "DISTINCT periodo" tardaba varios segundos).
   const periodos = d.prepare(
-    'SELECT DISTINCT periodo FROM docs_sisgen WHERE rut_emisor = ? UNION SELECT DISTINCT periodo FROM docs_sii WHERE rut_emisor = ? ORDER BY periodo DESC'
+    `WITH RECURSIVE p(x) AS (
+       SELECT MAX(periodo) FROM docs_sisgen WHERE rut_emisor = ?1
+       UNION ALL SELECT (SELECT MAX(periodo) FROM docs_sisgen WHERE rut_emisor = ?1 AND periodo < x) FROM p WHERE x IS NOT NULL
+     )
+     SELECT x AS periodo FROM p WHERE x IS NOT NULL
+     UNION SELECT DISTINCT periodo FROM docs_sii WHERE rut_emisor = ?1 ORDER BY periodo DESC`
   );
   const ultimoSisgen = d.prepare('SELECT MAX(periodo) AS p FROM docs_sisgen WHERE rut_emisor = ?');
   return empresas.map((e) => ({
@@ -422,7 +442,7 @@ export function listarEmpresas(soloRuts = null) {
     clienteId: e.cliente_id ?? null,
     cliente: e.cliente ?? null,
     sucursales: sucs.all(e.rut),
-    periodos: periodos.all(e.rut, e.rut).map((p) => p.periodo),
+    periodos: periodos.all(e.rut).map((p) => p.periodo),
     // Último mes con ventas cargadas desde Sisgen (el "último mes disponible" por defecto)
     ultimoPeriodoSisgen: ultimoSisgen.get(e.rut)?.p ?? null,
   }));
@@ -546,14 +566,32 @@ export function boletasSospechosas(rut, periodo) {
 
 /** Sucursales de una razón social con la última vez que se leyeron sus datos de Sisgen. */
 export function sucursalesConLectura(rut) {
+  // Último mes de cada sucursal por el índice (sucursal_id, periodo, …). La última lectura se busca solo en
+  // ese mes (es el que se lee en cada pasada) y no en todo su historial, que son millones de documentos.
   return getDb()
     .prepare(
-      `SELECT s.id, s.codigo, s.nombre,
-              (SELECT MAX(importado_en) FROM docs_sisgen d WHERE d.sucursal_id = s.id) AS ultima_lectura,
-              (SELECT MAX(periodo) FROM docs_sisgen d WHERE d.sucursal_id = s.id) AS ultimo_periodo
-         FROM sucursales s WHERE s.rut_empresa = ? ORDER BY s.nombre`
+      `SELECT x.id, x.codigo, x.nombre, x.ultimo_periodo,
+              (SELECT MAX(importado_en) FROM docs_sisgen d WHERE d.sucursal_id = x.id AND d.periodo = x.ultimo_periodo) AS ultima_lectura
+         FROM (SELECT s.id, s.codigo, s.nombre, (SELECT MAX(periodo) FROM docs_sisgen d WHERE d.sucursal_id = s.id) AS ultimo_periodo
+                 FROM sucursales s WHERE s.rut_empresa = ?) x
+        ORDER BY x.nombre`
     )
     .all(rut);
+}
+
+/**
+ * Última venta de cada sucursal que vendió entre `desde` y `hasta` (periodos YYYY-MM): sirve para saber
+ * qué sucursales aún no envían sus ventas de un mes. Usa el índice (sucursal_id, periodo, …).
+ */
+export function ultimaVentaSucursales(rut, desde, hasta) {
+  return getDb()
+    .prepare(
+      `SELECT s.id, s.nombre,
+              (SELECT MAX(d.fecha) FROM docs_sisgen d WHERE d.sucursal_id = s.id AND d.periodo BETWEEN ? AND ?) AS ultima_venta
+         FROM sucursales s WHERE s.rut_empresa = ? ORDER BY s.nombre`
+    )
+    .all(desde, hasta, rut)
+    .filter((x) => x.ultima_venta);
 }
 
 /**
@@ -568,11 +606,48 @@ export function huellaDatos(rut, periodo) {
   const f = d.prepare('SELECT COUNT(*) AS n, MAX(consultado_en) AS m FROM sii_folios_externos WHERE rut_emisor = ? AND periodo = ?').get(rut, periodo);
   const g = d.prepare("SELECT COUNT(*) AS n, MAX(actualizado_en) AS m FROM envios_sii WHERE rut_emisor = ? AND fecha LIKE ? || '%'").get(rut, periodo);
   const h = d.prepare('SELECT COUNT(*) AS n, MAX(buscado_en) AS m FROM respaldo_documentos WHERE rut_emisor = ?').get(rut);
-  return [a.n, a.m, b.n, b.m, c?.consultado_en, f.n, f.m, g.n, g.m, h.n, h.m].join('|');
+  return [a.n, a.m, b.n, b.m, c?.consultado_en, f.n, f.m, g.n, g.m, h.n, h.m, errorSii(rut, periodo)?.intentado_en].join('|');
+}
+
+const cacheVentas = new Map();
+const CACHE_VENTAS_MS = 5 * 60 * 1000;
+
+/**
+ * Venta mensual (según Sisgen) de una razón social entre dos periodos (YYYY-MM), para el gráfico del inicio.
+ * Igual que el "Total vendido" de la cuadratura: facturas, boletas y notas de débito suman, las notas de crédito restan.
+ */
+export function ventasPorMes(rut, desde, hasta) {
+  const st = getDb().prepare(
+    `SELECT periodo,
+            SUM(CASE WHEN tipo_sii = 61 THEN -total WHEN tipo_sii IN (33, 34, 39, 41, 56, 110) THEN total ELSE 0 END) AS monto,
+            SUM(CASE WHEN tipo_sii IN (33, 34, 39, 41, 56, 61, 110) THEN 1 ELSE 0 END) AS documentos
+       FROM docs_sisgen INDEXED BY ix_sisgen_periodo
+      WHERE rut_emisor = ? AND periodo BETWEEN ? AND ?
+      GROUP BY periodo`
+  );
+  // Se guarda unos minutos en memoria: recorrer un año de ventas toma casi medio segundo por razón social
+  const clave = `${rut}|${desde}|${hasta}`;
+  let c = cacheVentas.get(clave);
+  if (!c || Date.now() - c.en > CACHE_VENTAS_MS) cacheVentas.set(clave, c = { en: Date.now(), filas: st.all(rut, desde, hasta) });
+  return new Map(c.filas.map((f) => [f.periodo, { periodo: f.periodo, monto: f.monto ?? 0, documentos: f.documentos ?? 0 }]));
 }
 
 export function resumenSii(rut, periodo) {
   return getDb().prepare('SELECT * FROM sii_resumen WHERE rut_emisor = ? AND periodo = ?').all(rut, periodo);
+}
+
+/** Anota (o borra, con error null) el último intento fallido de consultar al SII un periodo. */
+export function anotarErrorSii(rut, periodo, error) {
+  if (error == null) return getDb().prepare('DELETE FROM sii_errores WHERE rut_emisor = ? AND periodo = ?').run(rut, periodo);
+  getDb().prepare(
+    `INSERT INTO sii_errores (rut_emisor, periodo, error) VALUES (?, ?, ?)
+     ON CONFLICT(rut_emisor, periodo) DO UPDATE SET error = excluded.error, intentado_en = datetime('now','localtime')`
+  ).run(rut, periodo, String(error).slice(0, 500));
+}
+
+/** Último error al consultar al SII un periodo ({ error, intentado_en }) o null. */
+export function errorSii(rut, periodo) {
+  return getDb().prepare('SELECT error, intentado_en FROM sii_errores WHERE rut_emisor = ? AND periodo = ?').get(rut, periodo) ?? null;
 }
 
 export function sincronizacionSii(rut, periodo) {
@@ -674,10 +749,11 @@ export function enviosSii(rut, periodo) {
 export function resultadosEnvioPeriodo(rut, periodo) {
   const filas = getDb().prepare(
     `SELECT r.tipo_sii, r.folio, r.track_id, r.recibido_en, r.estado, r.aceptados, r.rechazados, r.reparos
-       FROM resultados_envio r
-       JOIN (SELECT DISTINCT tipo_sii, folio FROM docs_sisgen WHERE rut_emisor = ? AND periodo = ?) s
-         ON s.tipo_sii = r.tipo_sii AND s.folio = r.folio
-      WHERE r.rut_emisor = ?
+       -- CROSS JOIN fija el orden: primero los documentos del mes y luego sus respuestas por la clave
+       -- (rut, tipo, folio); al revés recorre todas las respuestas de la razón social
+       FROM (SELECT DISTINCT tipo_sii, folio FROM docs_sisgen INDEXED BY ix_sisgen_periodo WHERE rut_emisor = ? AND periodo = ?) s
+       CROSS JOIN resultados_envio r
+      WHERE r.rut_emisor = ? AND r.tipo_sii = s.tipo_sii AND r.folio = s.folio
       ORDER BY (r.aceptados + r.reparos > 0), r.recibido_en`
   ).all(rut, periodo, rut);
   const mapa = new Map();
@@ -811,6 +887,16 @@ export function docsParaConsultarEstado(rut, periodo, tipoSii) {
 }
 
 /** Un documento de Sisgen (para consultar su estado al SII). */
+/** Dónde están registrados en Sisgen unos folios fuera del periodo dado (folios "emitidos en otro mes"). */
+export function foliosEnOtrosPeriodos(rut, tipoSii, desde, hasta, periodo) {
+  return getDb()
+    .prepare(
+      `SELECT d.periodo, d.folio, d.fecha, d.total, s.nombre AS sucursal FROM docs_sisgen d JOIN sucursales s ON s.id = d.sucursal_id
+        WHERE d.rut_emisor = ? AND d.tipo_sii = ? AND d.folio BETWEEN ? AND ? AND d.periodo <> ? ORDER BY d.folio`
+    )
+    .all(rut, tipoSii, desde, hasta, periodo);
+}
+
 export function docSisgen(rut, tipoSii, folio) {
   return getDb()
     .prepare(

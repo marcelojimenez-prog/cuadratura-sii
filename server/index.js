@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cargarConfig, RAIZ } from './config.js';
@@ -26,6 +27,8 @@ app.disable('x-powered-by');
 // El agente de cada sucursal envía lotes de XML: tiene su propio límite y su propia autenticación
 // (el agente envía comprimido con gzip; el límite se aplica al contenido ya descomprimido)
 app.use('/api/agente', express.json({ limit: '60mb' }), agenteRouter);
+// Respuestas comprimidas (gzip): la cuadratura de un mes grande pesa ~15 MB y comprimida ~1-2 MB
+app.use(compression());
 app.use(express.json({ limit: '100kb' }));
 // Cabeceras básicas de seguridad
 app.use((_req, res, next) => {

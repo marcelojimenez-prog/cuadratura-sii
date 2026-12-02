@@ -5,9 +5,11 @@ import { NOMBRES_TIPO } from './tiposDocumento.js';
 const VACIO = { tipo: '', sucursal: '', folio: '', desde: '', hasta: '', texto: '' };
 
 /** Búsqueda de documentos en todo el historial de la razón social, con descarga de XML y PDF. Páginas de 100 filas. */
-export default function BuscarDocumentos({ rut, sucursales = [] }) {
-  const [filtros, setFiltros] = useState(VACIO);
-  const [aplicados, setAplicados] = useState(VACIO);
+export default function BuscarDocumentos({ rut, sucursales = [], filtroInicial = null }) {
+  const inicio = { ...VACIO, ...(filtroInicial ?? {}) };
+  delete inicio._t;
+  const [filtros, setFiltros] = useState(inicio);
+  const [aplicados, setAplicados] = useState(inicio);
   const [resultado, setResultado] = useState(null);
   const [pagina, setPagina] = useState(0);
   const [cargando, setCargando] = useState(false);
@@ -64,8 +66,9 @@ export default function BuscarDocumentos({ rut, sucursales = [] }) {
           )}
           <div className="col-6 col-md-2">
             <label className="form-label small mb-1" htmlFor="b-folio">Folio</label>
-            <input id="b-folio" className="form-control form-control-sm" inputMode="numeric" value={filtros.folio}
-              onChange={(e) => setFiltros({ ...filtros, folio: e.target.value.replace(/\D/g, '') })} />
+            <input id="b-folio" className="form-control form-control-sm" value={filtros.folio}
+              placeholder="Ej.: 120 o 120-130"
+              onChange={(e) => setFiltros({ ...filtros, folio: e.target.value.replace(/[^\d-]/g, '').replace(/-+/g, '-') })} />
           </div>
           <div className="col-6 col-md-2">
             <label className="form-label small mb-1" htmlFor="b-desde">Desde</label>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import Resumen from './Resumen.jsx';
-import Alertas from './Alertas.jsx';
+import Alertas, { esDeDocumento, AvisoSucursalesPendientes, AvisoPlazoIva } from './Alertas.jsx';
 import Documentos from './Documentos.jsx';
 import CambiarClave from './CambiarClave.jsx';
 import Admin from './Admin.jsx';
@@ -19,6 +19,18 @@ import { MARCA } from '../marca.js';
  * Estructura del portal: menú fijo a la izquierda (en celular, botón ☰) y el contenido a la derecha
  * con una ruta de navegación arriba (Inicio › Cliente › Razón social).
  */
+/**
+ * Mes con que se abre una razón social: hasta el día 20 el mes anterior (el que hay que declarar al SII),
+ * si tiene ventas; después, el último mes con ventas.
+ */
+function periodoInicial(emp) {
+  if (!emp) return '';
+  const hoy = new Date();
+  const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1).toLocaleDateString('sv-SE').slice(0, 7);
+  if (hoy.getDate() <= 20 && emp.periodos.includes(anterior)) return anterior;
+  return emp.ultimoPeriodoSisgen || emp.periodos[0] || '';
+}
+
 export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   const esAdmin = usuario.rol === 'admin';
   const [empresas, setEmpresas] = useState(null);
@@ -34,6 +46,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   const [datos, setDatos] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [filtroInicial, setFiltroInicial] = useState(null);
+  const [filtroBuscar, setFiltroBuscar] = useState(null);     // Buscar documento ya filtrado (p. ej. folios de otro mes)
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [pestanaAdmin, setPestanaAdmin] = useState(null);
   const [rutBuscar, setRutBuscar] = useState('');
@@ -42,7 +55,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     setEmpresas(lista);
     // Un cliente con una sola razón social entra directo a ella
     if (!esAdmin && lista.length === 1 && !inicial.rut) {
-      setRut(lista[0].rut); setPeriodo(lista[0].ultimoPeriodoSisgen || lista[0].periodos[0] || ''); setVista('alertas');
+      setRut(lista[0].rut); setPeriodo(periodoInicial(lista[0])); setVista('alertas');
     }
   }).catch((e) => setError(e.message));
   useEffect(() => { cargarEmpresas(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -77,7 +90,12 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
       alertas: datos.alertas.filter((a) => nombresSucursal(a).includes(sucursal)),
     }
     : datos;
-  const nAlertas = datosVista?.alertas.filter((a) => a.nivel !== 'baja').length ?? 0;
+  // El número de la pestaña son los documentos con problemas (los que la lista muestra al abrirla); los avisos
+  // del total del mes y de rangos de folios siguen en "Todas las alertas" pero no se cuentan
+  const nPrincipales = datosVista?.alertas.filter(esDeDocumento).length ?? 0;
+  // Mes ya declarado (pasó el día 20 del mes siguiente): para el cliente sus alertas son informativas
+  const informativo = !esAdmin && !!datosVista?.declarado;
+  const nAlertas = informativo ? 0 : nPrincipales;
 
   const ir = (s, opciones = {}) => {
     setSeccion(s);
@@ -94,10 +112,11 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     setVista(nuevaVista);
     if (nuevoRut !== rut) setSucursal('');
     setRut(nuevoRut);
-    setPeriodo(nuevoPeriodo && emp?.periodos.includes(nuevoPeriodo) ? nuevoPeriodo : emp?.ultimoPeriodoSisgen || emp?.periodos[0] || '');
+    setPeriodo(nuevoPeriodo && emp?.periodos.includes(nuevoPeriodo) ? nuevoPeriodo : periodoInicial(emp));
   };
   const irAAdmin = (pestana) => ir('usuarios', { pestana });
   const irADocumentos = (filtro) => { setFiltroInicial({ ...filtro, _t: Date.now() }); setVista('documentos'); };
+  const irABuscar = (filtro) => { setFiltroBuscar({ ...filtro, _t: Date.now() }); setVista('buscar'); };
 
   // ---------- Historial: el botón Atrás del navegador (y "← Volver") vuelve a la pantalla anterior ----------
   // Cada pantalla del portal queda como una entrada del historial del navegador.
@@ -215,7 +234,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
       ? (clienteId
         ? <FichaCliente clienteId={clienteId} abrir={abrir} volver={() => setClienteId(null)} irAAdmin={irAAdmin} />
         : <TablaClientes abrirRazon={(r, p) => abrir(r, p)} abrirCliente={setClienteId} />)
-      : <QueRevisar usuario={usuario} titulo="Tus alertas" abrir={(r, p) => abrir(r, p, 'alertas')} />;
+      : <QueRevisar usuario={usuario} titulo="Inicio" conVentas abrir={(r, p, v = 'alertas') => abrir(r, p, v)} />;
   } else {
     contenido = (
       <>
@@ -245,22 +264,24 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
             ['resumen', 'Resumen'],
             ['alertas', <>Qué revisar{nAlertas > 0 && <span className="contador-pestana">{nAlertas}</span>}</>],
             ['documentos', 'Detalle'],
-            ['compras', 'Compras'],
+            esAdmin && ['compras', 'Compras'], // las compras, solo para el equipo Sisgen
             ['buscar', 'Buscar documento'],
-          ].map(([id, txt]) => (
+          ].filter(Boolean).map(([id, txt]) => (
             <button key={id} type="button" role="tab" aria-selected={vista === id} className={`pestana ${vista === id ? 'activa' : ''}`}
               onClick={() => setVista(id)}>{txt}</button>
           ))}
         </div>
         {error && <div className="alert alert-danger">{error}</div>}
         {cargando && !datos && vista !== 'buscar' && <div className="text-secondary">Cargando…</div>}
-        {vista === 'buscar' && <BuscarDocumentos key={rut} rut={rut} sucursales={empresa?.sucursales} />}
-        {vista === 'compras' && periodo && <Compras rut={rut} periodo={periodo} sucursal={sucursal} />}
+        {vista === 'buscar' && <BuscarDocumentos key={`${rut}-${filtroBuscar?._t ?? ''}`} rut={rut} sucursales={empresa?.sucursales} filtroInicial={filtroBuscar} />}
+        {vista === 'compras' && esAdmin && periodo && <Compras rut={rut} periodo={periodo} sucursal={sucursal} />}
         {datos && vista !== 'buscar' && vista !== 'compras' && (
           <div style={{ opacity: cargando ? 0.5 : 1 }}>
             {sucursal && <div className="small text-secondary mb-2">Mostrando solo la sucursal <strong>{sucursal}</strong>.</div>}
-            {vista === 'resumen' && <Resumen datos={datosVista} irAAlertas={() => setVista('alertas')} irADocumentos={irADocumentos} />}
-            {vista === 'alertas' && <Alertas alertas={datosVista.alertas} irADocumentos={irADocumentos} rut={datosVista.rut} />}
+            {(vista === 'resumen' || vista === 'alertas') && <AvisoSucursalesPendientes lista={datosVista.sucursalesPendientes} sucursal={sucursal} />}
+            {(vista === 'resumen' || vista === 'alertas') && <AvisoPlazoIva datos={datosVista} hayPendientes={nPrincipales > 0} informativo={informativo} />}
+            {vista === 'resumen' && <Resumen datos={datosVista} informativo={informativo} irAAlertas={() => setVista('alertas')} irADocumentos={irADocumentos} />}
+            {vista === 'alertas' && <Alertas alertas={datosVista.alertas} informativo={informativo} irADocumentos={irADocumentos} irABuscar={irABuscar} rut={datosVista.rut} />}
             {vista === 'documentos' && <Documentos key={sucursal} datos={datosVista} filtroInicial={filtroInicial} />}
           </div>
         )}

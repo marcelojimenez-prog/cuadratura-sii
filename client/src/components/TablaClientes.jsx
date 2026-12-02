@@ -12,6 +12,15 @@ const COLUMNAS = [
   { id: 'lectura', titulo: 'Última lectura', valor: (r) => r.lecturaMasAntigua ?? '' },
 ];
 
+const LETRAS = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ'.split('');
+/** Letra con que empieza una razón social ("Ñandú" -> Ñ, "Álamo" -> A, "3M" -> #). */
+const inicial = (texto) => {
+  const c = String(texto ?? '').trim().charAt(0).toUpperCase();
+  if (c === 'Ñ') return 'Ñ';
+  const sinTilde = c.normalize('NFD').charAt(0);
+  return LETRAS.includes(sinTilde) ? sinTilde : '#';
+};
+
 const normalizar = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ.\-\s]/g, '');
 
 /**
@@ -24,28 +33,35 @@ export default function TablaClientes({ abrirRazon, abrirCliente }) {
   const [busqueda, setBusqueda] = useState('');
   const [porPagina, setPorPagina] = useState(() => leer('razones-por-pagina', 15));
   const [pagina, setPagina] = useState(0);
-  const [orden, setOrden] = useState(() => leer('razones-orden', { col: 'rut', asc: true }));
+  // Por defecto, de la A a la Z (con muchos clientes es lo más fácil de recorrer)
+  const [orden, setOrden] = useState(() => leer('razones-orden-v2', { col: 'razon', asc: true }));
+  const [letra, setLetra] = useState('');   // '' = todas
 
   useEffect(() => {
     api('/api/admin/razones').then((d) => { setDatos(d); setError(null); }).catch((e) => setError(e.message));
   }, []);
-  useEffect(() => setPagina(0), [busqueda, porPagina, orden]);
+  useEffect(() => setPagina(0), [busqueda, porPagina, orden, letra]);
 
-  const fijarOrden = (nuevo) => { setOrden(nuevo); guardar('razones-orden', nuevo); };
+  const fijarOrden = (nuevo) => { setOrden(nuevo); guardar('razones-orden-v2', nuevo); };
   const ordenarPor = (col) => fijarOrden({ col, asc: orden.col === col ? !orden.asc : !COLUMNAS.find((c) => c.id === col).num });
 
   const filas = useMemo(() => {
     const q = normalizar(busqueda);
     const col = COLUMNAS.find((c) => c.id === orden.col) ?? COLUMNAS[0];
     return (datos?.razones ?? [])
+      .filter((r) => !letra || inicial(r.razonSocial) === letra)
       .filter((r) => !q || normalizar(r.razonSocial).includes(q) || normalizar(r.rut).includes(q)
         || r.nombresSucursales.some((s) => normalizar(s).includes(q)))
       .sort((a, b) => {
         const va = col.valor(a), vb = col.valor(b);
-        const x = va < vb ? -1 : va > vb ? 1 : a.razonSocial.localeCompare(b.razonSocial);
+        // Texto en orden alfabético español (Ñ después de N, tildes como su letra)
+        const x = col.id === 'razon' ? a.razonSocial.localeCompare(b.razonSocial, 'es', { sensitivity: 'base', numeric: true })
+          : va < vb ? -1 : va > vb ? 1 : a.razonSocial.localeCompare(b.razonSocial, 'es');
         return orden.asc ? x : -x;
       });
-  }, [datos, busqueda, orden]);
+  }, [datos, busqueda, orden, letra]);
+  // Letras que tienen al menos una razón social (las demás se ven apagadas)
+  const conClientes = useMemo(() => new Set((datos?.razones ?? []).map((r) => inicial(r.razonSocial))), [datos]);
 
   const paginas = Math.max(1, Math.ceil(filas.length / porPagina));
   const visibles = filas.slice(pagina * porPagina, (pagina + 1) * porPagina);
@@ -60,13 +76,23 @@ export default function TablaClientes({ abrirRazon, abrirCliente }) {
           <label className="form-label" htmlFor="f-orden">Ordenamiento</label>
           <select id="f-orden" className="form-select" value={`${orden.col}|${orden.asc ? 'asc' : 'desc'}`}
             onChange={(e) => { const [col, dir] = e.target.value.split('|'); fijarOrden({ col, asc: dir === 'asc' }); }}>
+            <option value="razon|asc">Razón social (A a la Z)</option>
+            <option value="razon|desc">Razón social (Z a la A)</option>
             <option value="rut|asc">Rut (menor a mayor)</option>
             <option value="rut|desc">Rut (mayor a menor)</option>
-            <option value="razon|asc">Razón social (A a la Z)</option>
             <option value="sucursales|desc">Más sucursales primero</option>
           </select>
         </div>
       </div>
+
+      <nav className="abecedario mb-3" aria-label="Filtrar por letra inicial">
+        <button type="button" className={`letra todas ${letra === '' ? 'activa' : ''}`} aria-pressed={letra === ''} onClick={() => setLetra('')}>Todas</button>
+        {[...LETRAS, '#'].map((l) => (
+          <button key={l} type="button" className={`letra ${letra === l ? 'activa' : ''}`} aria-pressed={letra === l}
+            disabled={!conClientes.has(l)} title={l === '#' ? 'Empiezan con número u otro signo' : `Empiezan con ${l}`}
+            onClick={() => setLetra(letra === l ? '' : l)}>{l}</button>
+        ))}
+      </nav>
 
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
         <label className="d-flex align-items-center gap-2 mb-0">
@@ -129,7 +155,7 @@ export default function TablaClientes({ abrirRazon, abrirCliente }) {
                   </tr>
                 ))}
                 {visibles.length === 0 && (
-                  <tr><td colSpan={COLUMNAS.length + 1} className="text-center text-secondary py-4">No se encontraron razones sociales.</td></tr>
+                  <tr><td colSpan={COLUMNAS.length + 1} className="text-center text-secondary py-4">{letra ? `No hay razones sociales que empiecen con ${letra}${busqueda ? ' y coincidan con la búsqueda' : ''}.` : 'No se encontraron razones sociales.'}</td></tr>
                 )}
               </tbody>
             </table>
