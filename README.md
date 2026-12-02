@@ -15,7 +15,8 @@ npm start            # http://localhost:4100
 
 Para desarrollo con recarga automática: `npm run dev` (interfaz en http://localhost:5180).
 
-Sin `config/config.local.json` el sistema arranca en **modo demo** con una empresa ficticia.
+Con la base vacía, el sistema carga una empresa ficticia (**DEMO**) para ver el portal funcionando.
+En producción (`NODE_ENV=production`) no la carga: la base parte vacía.
 
 ## Configuración del cliente piloto
 
