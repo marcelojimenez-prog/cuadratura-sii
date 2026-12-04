@@ -26,6 +26,18 @@ export default function Agentes({ abrirCliente }) {
     return () => clearInterval(t);
   }, []);
 
+  const cambiarActivo = (a) => {
+    const nombre = `${a.cliente ?? a.razonSocial ?? 'este cliente'}${a.sucursal ? ` · ${a.sucursal}` : ''}`;
+    if (a.activo && !window.confirm(`¿Desactivar el agente de ${nombre}${a.equipo ? ` (equipo ${a.equipo})` : ''}?
+
+`
+      + 'Ese equipo dejará de enviar datos al portal. Úsalo cuando el cliente cambió de equipo: '
+      + 'el agente que instales en el equipo nuevo tomará su lugar. Los documentos de la sucursal se mantienen.')) return;
+    api(`/api/admin/agentes/${a.id}`, { metodo: 'PATCH', cuerpo: { activo: !a.activo } })
+      .then(() => setLista((l) => l.map((x) => (x.id === a.id ? { ...x, activo: !a.activo } : x))))
+      .catch((e) => window.alert(`No se pudo cambiar: ${e.message}`));
+  };
+
   const enLinea = (a) => a.activo && a.ultimoContacto && Date.now() - Date.parse(a.ultimoContacto.replace(' ', 'T') + 'Z') < 5 * 60000;
   // Agente en línea hace más de 2 horas que no ha enviado las ventas del mes en curso: suele ser una
   // carpeta de Sisgen equivocada (un respaldo antiguo) o una tabla F1 del mes que no existe
@@ -116,7 +128,7 @@ export default function Agentes({ abrirCliente }) {
                     <div className="table-responsive">
                       <table className="table table-sm align-middle mb-0">
                         <thead>
-                          <tr><th>Cliente / razón social</th><th>Sucursal</th><th>Estado</th><th className="text-end">Movimiento</th><th>Certificado SII</th><th>Historial de XML</th><th>Equipo</th></tr>
+                          <tr><th>Cliente / razón social</th><th>Sucursal</th><th>Estado</th><th className="text-end">Movimiento</th><th>Certificado SII</th><th>Historial de XML</th><th>Equipo</th><th></th></tr>
                         </thead>
                         <tbody>
                           {filtrados.map((a) => (
@@ -153,6 +165,13 @@ export default function Agentes({ abrirCliente }) {
                               </td>
                               <td className="small">{a.historial === 'terminado' ? 'Completo' : a.historial ?? '—'}</td>
                               <td className="small text-secondary">{a.equipo ?? '—'}{a.version && <div>v{a.version}</div>}</td>
+                              <td className="text-end">
+                                <button type="button" className={`btn btn-sm ${a.activo ? 'btn-outline-secondary' : 'btn-outline-success'}`}
+                                  onClick={() => cambiarActivo(a)}
+                                  title={a.activo ? 'Desactivar (por ejemplo, si el cliente cambió de equipo)' : 'Volver a activar este agente'}>
+                                  {a.activo ? 'Desactivar' : 'Activar'}
+                                </button>
+                              </td>
                             </tr>
                           ))}
                         </tbody>

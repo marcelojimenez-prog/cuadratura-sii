@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import Resumen from './Resumen.jsx';
-import Alertas, { esDeDocumento, AvisoSucursalesPendientes, AvisoPlazoIva } from './Alertas.jsx';
+import Alertas, { esDeDocumento, AvisoSucursalesPendientes, AvisoPlazoIva, AvisoRechazosEnvio } from './Alertas.jsx';
 import Documentos from './Documentos.jsx';
 import CambiarClave from './CambiarClave.jsx';
 import Admin from './Admin.jsx';
@@ -14,6 +14,7 @@ import SelectorMes from './SelectorMes.jsx';
 import Icono from './Iconos.jsx';
 import MenuUsuario from './MenuUsuario.jsx';
 import InicioAdmin from './InicioAdmin.jsx';
+import CederDocumentos from './CederDocumentos.jsx';
 import { api, formatoRut } from '../util.js';
 import { MARCA } from '../marca.js';
 
@@ -185,6 +186,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     ['inicio', 'Inicio'],
     ...(esAdmin ? [] : [['revisar', 'Qué revisar']]), // el equipo Sisgen lo tiene en su menú de cuenta
     ['buscar', 'Buscar documento'],
+    ['ceder', 'Ceder documentos'],
   ];
   // Menú de la cuenta (al fondo del menú de la izquierda, en el nombre del usuario). Los clientes solo tienen Salir
   const opcionesCuenta = esAdmin
@@ -234,7 +236,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
       </>
     );
   } else if (seccion === 'usuarios' && esAdmin) {
-    contenido = <Admin key={`u-${pestanaAdmin}`} usuarioActual={usuario} titulo="Usuarios y accesos" pestanas={['usuarios', 'clientes', 'empresas', 'ingresos']} pestanaInicial={pestanaAdmin ?? 'usuarios'} />;
+    contenido = <Admin key={`u-${pestanaAdmin}`} usuarioActual={usuario} titulo="Usuarios y accesos" pestanas={['solicitudes', 'usuarios', 'clientes', 'empresas', 'ingresos']} pestanaInicial={pestanaAdmin ?? 'usuarios'} />;
   } else if (seccion === 'agentes' && esAdmin) {
     contenido = <Agentes abrirCliente={(cid) => ir('clientes', { clienteId: cid })} />;
   } else if (!empresas) {
@@ -243,6 +245,8 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     contenido = <div className="alert alert-info">{esAdmin ? 'Aún no hay razones sociales en el portal.' : 'Tu usuario aún no tiene razones sociales asignadas. Contacta a Sisgen.'}</div>;
   } else if (seccion === 'revisar') {
     contenido = <QueRevisar usuario={usuario} abrir={(r, p) => abrir(r, p, 'alertas')} />;
+  } else if (seccion === 'ceder') {
+    contenido = <CederDocumentos empresas={empresas} />;
   } else if (seccion === 'buscar') {
     const rb = rutBuscar || (empresas.length === 1 ? empresas[0].rut : '');
     contenido = (
@@ -309,7 +313,8 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
         {datos && vista !== 'buscar' && vista !== 'compras' && (
           <div style={{ opacity: cargando ? 0.5 : 1 }}>
             {sucursal && <div className="small text-secondary mb-2">Mostrando solo la sucursal <strong>{sucursal}</strong>.</div>}
-            {(vista === 'resumen' || vista === 'alertas') && <AvisoSucursalesPendientes lista={datosVista.sucursalesPendientes} sucursal={sucursal} />}
+            {(vista === 'resumen' || vista === 'alertas') && <AvisoRechazosEnvio datos={datosVista} />}
+            {(vista === 'resumen' || vista === 'alertas') && <AvisoSucursalesPendientes lista={datosVista.sucursalesPendientes} sucursal={sucursal} noConectadas={datosVista.ventasNoConectadas} />}
             {(vista === 'resumen' || vista === 'alertas') && <AvisoPlazoIva datos={datosVista} hayPendientes={nPrincipales > 0} informativo={informativo} />}
             {vista === 'resumen' && <Resumen datos={datosVista} informativo={informativo} irAAlertas={() => setVista('alertas')} irADocumentos={irADocumentos} />}
             {vista === 'alertas' && <Alertas alertas={datosVista.alertas} informativo={informativo} irADocumentos={irADocumentos} irABuscar={irABuscar} rut={datosVista.rut} />}

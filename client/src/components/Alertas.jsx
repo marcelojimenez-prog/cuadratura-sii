@@ -67,9 +67,18 @@ const fechaCorta = (f) => (f ? `${f.slice(8, 10)}-${f.slice(5, 7)}` : '');
  * Aviso tranquilo (no alerta) cuando hay sucursales que aún no envían sus ventas del mes: mientras falten,
  * el total del mes no se compara con el SII.
  */
-export function AvisoSucursalesPendientes({ lista, sucursal }) {
+export function AvisoSucursalesPendientes({ lista, sucursal, noConectadas = false }) {
   const pend = (lista ?? []).filter((x) => !sucursal || x.nombre === sucursal);
-  if (!pend.length) return null;
+  if (!pend.length && !(noConectadas && !sucursal)) return null;
+  if (!pend.length) {
+    return (
+      <div className="aviso-pendientes mb-3">
+        <strong>Hay ventas de sucursales que no están conectadas al portal.</strong> El SII tiene documentos con folios que no
+        son de ninguna sucursal del portal. Mientras no estén todas conectadas, esos documentos y el total del mes quedan solo
+        como información.
+      </div>
+    );
+  }
   return (
     <div className="aviso-pendientes mb-3">
       <strong>Esperando las ventas de {pend.length === 1 ? '1 sucursal' : `${pend.length} sucursales`}.</strong>{' '}
@@ -91,6 +100,21 @@ const diaMes = (f) => `${Number(f.slice(8, 10))} de ${MES_NOMBRE[Number(f.slice(
  * Plazo del IVA: hasta el día 20 del mes siguiente se avisa que aún se puede corregir; después, el mes está
  * declarado y (para el cliente) sus alertas son solo informativas.
  */
+/** El SII rechazó documentos al enviarlos (p. ej. con el certificado digital vencido): aviso general arriba. */
+export function AvisoRechazosEnvio({ datos }) {
+  const r = datos?.rechazosEnvio;
+  if (!r) return null;
+  const dias = r.desde === r.hasta ? `el ${diaMes(r.desde)}` : `entre el ${diaMes(r.desde)} y el ${diaMes(r.hasta)}`;
+  const varias = r.sucursales.length > 1;
+  return (
+    <div className="alert alert-danger mb-3">
+      <strong>El SII rechazó {numero(r.documentos)} {r.documentos === 1 ? 'documento' : 'documentos'} al enviarlos</strong>
+      {' '}({pesos(r.monto)}), emitidos {dias}{r.sucursales.length ? ` en ${r.sucursales.join(', ')}` : ''}. Hay que republicarlos en Sisgen.
+      {(r.porFirma > 0 || varias) && <> Como {r.porFirma > 0 ? 'el SII indica un problema de firma' : 'pasó en varias sucursales a la vez'}, revisa primero que el certificado digital esté vigente.</>}
+    </div>
+  );
+}
+
 export function AvisoPlazoIva({ datos, hayPendientes, informativo }) {
   if (!datos?.plazoIva) return null;
   if (datos.declarado) {

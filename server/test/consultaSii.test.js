@@ -60,3 +60,29 @@ test('plazo del IVA: hasta el día 20 del mes siguiente; después el mes queda d
   assert.equal(periodoPorDefecto(e, new Date(2026, 11, 2)), '2026-11');  // 2 de diciembre: se declara noviembre
   assert.equal(periodoPorDefecto(e, new Date(2026, 11, 21)), '2026-12');
 });
+
+test('usuarios de cliente con correo: se ingresa con el correo y no se repite', async () => {
+  const { guardarCliente, crearUsuario, buscarUsuario, correoEnUso, esCorreo, iniciarSesion } = await import('../usuarios.js');
+  const c = guardarCliente('Cliente Correo');
+  const u = crearUsuario({ usuario: 'ana@empresa.cl', correo: 'ana@empresa.cl', nombre: 'Ana', clave: 'Clave-segura-123', rol: 'cliente', clienteId: c.id });
+  assert.equal(buscarUsuario('ANA@empresa.cl').id, u.id);
+  assert.ok(correoEnUso('ana@empresa.cl'));
+  assert.equal(correoEnUso('ana@empresa.cl', u.id), null);
+  assert.equal(esCorreo('no-es-correo'), false);
+  assert.equal(iniciarSesion('ana@empresa.cl', 'Clave-segura-123', null).ok, true);
+});
+
+test('ventas de sucursales no conectadas al portal: avisos informativos, no alertas', async () => {
+  const { marcarVentasNoConectadas } = await import('../lib/cuadratura/resumen.js');
+  const cafs = [{ tipo_sii: 33, desde: 1, hasta: 100 }, { tipo_sii: 39, desde: 1, hasta: 1000 }];
+  const alertas = [
+    { codigo: 'SOLO_EN_SII', nivel: 'media', tipoSii: 33, folio: 50 },   // folio de una sucursal conectada: sigue siendo alerta
+    { codigo: 'SOLO_EN_SII', nivel: 'media', tipoSii: 33, folio: 5000 }, // folio ajeno: aviso
+    { codigo: 'FOLIOS_FUERA_DE_SISGEN', nivel: 'alta', tipoSii: 39, folio: 5000, folioHasta: 9000 },
+    { codigo: 'RESUMEN_DIFERENTE', nivel: 'alta', tipoSii: 39, sisgenDocs: 10, siiDocs: 500, monto: -1 },
+  ];
+  assert.equal(marcarVentasNoConectadas(alertas, cafs), true);
+  assert.equal(alertas[0].nivel, 'media');
+  assert.equal(alertas[1].nivel, 'baja');
+  assert.equal(alertas[3].codigo, 'RESUMEN_PENDIENTE');
+});

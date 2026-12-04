@@ -18,6 +18,46 @@ const SALTO_MAXIMO_REPORTADO = 500; // saltos mayores suelen ser rangos CAF dist
 const clave = (tipo, folio) => `${tipo}-${folio}`;
 
 /**
+ * Intento sin timbre: Sisgen registró el documento con un folio que no es de ningún CAF de su sucursal sino del
+ * CAF de OTRA sucursal, y no generó el XML. Pasa cuando a la sucursal se le acaban los folios: Sisgen prueba el
+ * número siguiente al último CAF (que es de otra sucursal), no puede timbrarlo y la venta se vuelve a emitir con
+ * el CAF nuevo. No es una venta: no se envió al SII y ese folio en el SII es el documento de la otra sucursal
+ * (por eso consultarlo con los datos del intento da "datos no coinciden").
+ *
+ * Solo cuenta como intento un bloque CORTO (hasta MAX_INTENTOS folios seguidos) que empieza justo después del
+ * final de un CAF de la propia sucursal. Un bloque largo (p. ej. 219 boletas en dos días) son ventas reales que
+ * quedaron sin timbrar: esas siguen como alertas normales.
+ * @param {Array<{ tipo_sii, folio, sucursal, sin_xml }>} docs documentos de Sisgen
+ * @param {Array<{ tipo_sii, desde, hasta, sucursal }>} rangos CAF de todas las sucursales del RUT
+ * @returns {Map<string, object>} 'tipo-folio' -> CAF (de la otra sucursal) al que pertenece el folio
+ */
+const MAX_INTENTOS = 3;
+export function intentosSinTimbre(docs, rangos) {
+  const salida = new Map();
+  if (!rangos?.length) return salida;
+  const cafDe = (d) => {
+    const cont = rangos.filter((r) => r.tipo_sii === d.tipo_sii && d.folio >= r.desde && d.folio <= r.hasta);
+    return !cont.length || cont.some((r) => r.sucursal === d.sucursal) ? null : cont[0];
+  };
+  const candidatos = docs.filter((d) => d.sin_xml && d.sucursal && d.tipo_sii && cafDe(d))
+    .sort((a, b) => String(a.sucursal).localeCompare(String(b.sucursal)) || a.tipo_sii - b.tipo_sii || a.folio - b.folio);
+  // Bloques de folios seguidos de la misma sucursal y tipo
+  const bloques = [];
+  for (const d of candidatos) {
+    const ult = bloques.at(-1)?.at(-1);
+    if (ult && ult.sucursal === d.sucursal && ult.tipo_sii === d.tipo_sii && d.folio === ult.folio + 1) bloques.at(-1).push(d);
+    else bloques.push([d]);
+  }
+  for (const b of bloques) {
+    const p = b[0];
+    const trasSuCaf = rangos.some((r) => r.sucursal === p.sucursal && r.tipo_sii === p.tipo_sii && r.hasta === p.folio - 1);
+    if (b.length > MAX_INTENTOS || !trasSuCaf) continue;
+    for (const d of b) salida.set(clave(d.tipo_sii, d.folio), cafDe(d));
+  }
+  return salida;
+}
+
+/**
  * @param {Array} docsSisgen filas de docs_sisgen (con `sucursal`)
  * @param {Array} docsSii    filas de docs_sii
  * @param {{ tiposConsultados?: Set<number>, rangos?: Array }} opciones
@@ -44,6 +84,13 @@ export function respuestaEnvio(e) {
   if (/^R(CH|CT|FR|CS|SC)$/.test(est)) return 'rechazado';
   return 'pendiente';
 }
+
+/** Rechazo del SII por la firma o el certificado digital: RFR = rechazado por error en la firma. */
+export const rechazoPorFirma = (e) => String(e?.estado_sii ?? '').trim().toUpperCase() === 'RFR'
+  || /firma|certific/i.test(String(e?.detalle_sii ?? ''));
+
+/** Días que se espera a que DTESERVICE envíe un documento antes de avisar que no se envió al SII. */
+const DIAS_ESPERA_ENVIO = 1;
 
 /**
  * Entre la traza del agente (DTESERVICE) y la respuesta guardada en Correo\Resultados:
@@ -79,8 +126,29 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
   const documentos = [];
   const alertas = [];
 
-  const EN_EL_SII = new Set([ESTADOS.OK, ESTADOS.MONTO_DISTINTO, ESTADOS.REPARO, ESTADOS.ANULADO]);
+  // Intentos sin timbre (ver cafDeIntento): no son ventas, no se cuadran ni suman; se informan aparte
+  const cafIntento = intentosSinTimbre(docsSisgen.filter((d) => TIPOS_A_CUADRAR.has(d.tipo_sii)), opciones.rangos);
+  const intentos = [];
+  const validos = [];
   for (const d of docsSisgen) {
+    const caf = cafIntento.get(clave(d.tipo_sii, d.folio));
+    if (caf && d.sin_xml && d.sucursal !== caf.sucursal) intentos.push({ d, caf }); else validos.push(d);
+  }
+  const clavesIntento = new Set(cafIntento.keys());
+
+  // Sucursales cuyo Sisgen informa el envío al SII de cada tipo (Track ID en trazadte/trazabol): en ellas, un
+  // documento sin Track ID pasado el plazo es uno que DTESERVICE no envió (p. ej. certificado vencido)
+  const informaEnvio = new Set();
+  for (const d of validos) {
+    if (opciones.envios?.get(clave(d.tipo_sii, d.folio))?.track_id) informaEnvio.add(`${d.sucursal}|${d.tipo_sii}`);
+  }
+  const hoyIso = opciones.hoy ?? new Date().toLocaleDateString('sv-SE');
+  const limiteEnvio = new Date(Date.parse(hoyIso) - DIAS_ESPERA_ENVIO * 86400000).toISOString().slice(0, 10);
+  const noEnviado = (d, envio) => !!envio && !envio.track_id && !!d.fecha && d.fecha < limiteEnvio
+    && informaEnvio.has(`${d.sucursal}|${d.tipo_sii}`);
+
+  const EN_EL_SII = new Set([ESTADOS.OK, ESTADOS.MONTO_DISTINTO, ESTADOS.REPARO, ESTADOS.ANULADO]);
+  for (const d of validos) {
     if (!d.tipo_sii || !TIPOS_A_CUADRAR.has(d.tipo_sii)) continue; // no tributario / no aplica
     const k = clave(d.tipo_sii, d.folio);
     if (!vistos.has(k)) vistos.set(k, []);
@@ -103,7 +171,12 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
         : `Aceptado por el SII (Track ID ${envio.track_id}); aún no aparece en el Registro de Ventas`;
     } else if (!s && resp === 'rechazado') {
       estado = ESTADOS.RECHAZADO;
-      motivo = `Rechazado por el SII (Track ID ${envio.track_id}): ${[envio.estado_sii, envio.detalle_sii].filter(Boolean).join(' ')}`;
+      motivo = rechazoPorFirma(envio)
+        ? `Rechazado por el SII por la firma o el certificado digital (${envio.estado_sii}, Track ID ${envio.track_id}): revisar que el certificado esté vigente y republicar`
+        : `Rechazado por el SII al enviarlo (${[envio.estado_sii, envio.detalle_sii].filter(Boolean).join(' ')}, Track ID ${envio.track_id}): republicar`;
+    } else if (!s && noEnviado(d, envio)) {
+      estado = ESTADOS.FALTA_EN_SII;
+      motivo = 'Sisgen no lo envió al SII (no tiene Track ID): republicar';
     } else if (!s && resp === 'pendiente') {
       estado = ESTADOS.SIN_VERIFICAR;
       motivo = `Enviado al SII (Track ID ${envio.track_id}), esperando respuesta`;
@@ -149,6 +222,9 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
       sinXml: !!d.sin_xml && !EN_EL_SII.has(estado),
       ...infoCaf(duenoDelFolio(d.tipo_sii, d.folio, d.sucursal), d.sucursal),
       // Seguimiento del envío al SII según las trazas de Sisgen (trazadte / trazabol)
+      // No llegó al SII según Sisgen: rechazado al enviarlo o nunca enviado
+      noLlegoAlSii: !s && (resp === 'rechazado' || noEnviado(d, envio)),
+      rechazoEnvio: !s && resp === 'rechazado',
       envio: envio ? {
         emitido: envio.emitido_en ?? null,
         enviado: envio.enviado_en ?? null,
@@ -166,6 +242,8 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
   // Documentos que el SII tiene y Sisgen no
   for (const s of docsSii) {
     if (vistos.has(clave(s.tipo_sii, s.folio))) continue;
+    // Respuesta a una consulta hecha con los datos de un intento sin timbre: no es un documento de este mes
+    if (clavesIntento.has(clave(s.tipo_sii, s.folio))) continue;
     // El SII respondió "no recibido" a una consulta hecha cuando el documento estaba en Sisgen y después se
     // eliminó de Sisgen (p. ej. un documento en blanco): no está en ninguno de los dos; es un folio sin usar
     if (s.estado === 'NO_RECIBIDO') continue;
@@ -255,6 +333,22 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
     });
   }
 
+  // ---- Intentos sin timbre: aviso informativo con el folio con que se volvió a emitir la venta ----
+  for (const { d, caf } of intentos) {
+    // La misma venta (misma sucursal, fecha y monto) emitida con el PRIMER folio de un CAF nuevo de la sucursal
+    // (con miles de boletas, buscar solo por fecha y monto encontraría coincidencias)
+    const reemision = documentos.find((x) => x.tipoSii === d.tipo_sii && x.sucursal === d.sucursal && x.fecha === d.fecha
+      && Math.abs((x.montoSisgen ?? 0) - (d.total ?? 0)) <= TOLERANCIA_MONTO && x.folio > d.folio
+      && x.cafSucursal === d.sucursal && x.cafDesde === x.folio);
+    const nombre = NOMBRES_SII[d.tipo_sii] ?? `Tipo ${d.tipo_sii}`;
+    alertas.push({
+      nivel: 'baja', codigo: 'FOLIO_SIN_TIMBRAR', titulo: 'Folio corresponde a otra sucursal',
+      tipoSii: d.tipo_sii, tipoNombre: nombre, folio: d.folio, sucursal: d.sucursal, monto: d.total,
+      folioReemision: reemision?.folio, sucursalCaf: caf.sucursal,
+      motivo: `El folio es de ${caf.sucursal}: eliminar de Sisgen`,
+    });
+  }
+
   // ---- Folios duplicados entre sucursales del mismo RUT ----
   for (const [k, sucs] of vistos) {
     if (sucs.length < 2) continue;
@@ -333,7 +427,7 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
   finales.sort((a, b) => orden[a.nivel] - orden[b.nivel] || a.tipoSii - b.tipoSii || (a.folio ?? 0) - (b.folio ?? 0));
   documentos.sort((a, b) => a.tipoSii - b.tipoSii || a.folio - b.folio);
 
-  return { resumen: resumir(documentos), documentos, alertas: finales, cuadreTipos };
+  return { resumen: resumir(documentos), documentos, alertas: finales, cuadreTipos, rechazosEnvio: rechazosEnvio(documentos) };
 }
 
 // Cuando un mismo documento tiene varios problemas se informa UNA alerta: el problema principal
@@ -429,13 +523,13 @@ function cuadrarPorResumen(documentos, resumenSii, alertas) {
       continue;
     }
     // Candidatas a faltar: sin XML, o confirmadas "no recibidas" por la API de boletas
-    const faltante = (d) => d.sinXml || (verificadaApi(d) && d.estado === ESTADOS.FALTA_EN_SII);
+    const faltante = (d) => d.sinXml || d.noLlegoAlSii || (verificadaApi(d) && d.estado === ESTADOS.FALTA_EN_SII);
     const faltan = docs.filter(faltante);
     if (faltan.length && cuadra(docs.length - faltan.length, fila.sisgenMonto - sumarPesos(faltan, 'montoSisgen'))) {
       fila.estado = 'CUADRA_SIN_FALTANTES';
       fila.faltantes = faltan.length;
       marcar(docs.filter((d) => !faltante(d)), ESTADOS.OK, 'Cuadra con el resumen del Registro de Ventas del SII');
-      marcar(faltan, ESTADOS.FALTA_EN_SII, 'No está en el resumen del SII: el total del SII cuadra exactamente sin este documento');
+      marcar(faltan.filter((d) => !d.noLlegoAlSii), ESTADOS.FALTA_EN_SII, 'No está en el resumen del SII: el total del SII cuadra exactamente sin este documento');
       continue;
     }
     // Aceptados por el SII consultando uno a uno (p. ej. republicados hoy) que su resumen del mes aún no suma:
@@ -577,6 +671,24 @@ function infoCaf(rango, _sucursal) {
   if (rango === undefined) return { cafSucursal: undefined, cafDesde: null, cafHasta: null };
   if (rango === null) return { cafSucursal: null, cafDesde: null, cafHasta: null };
   return { cafSucursal: rango.sucursal, cafDesde: rango.desde, cafHasta: rango.hasta };
+}
+
+/**
+ * Documentos que el SII rechazó al enviarlos (según la traza de Sisgen), para un aviso general arriba.
+ * Cuando son muchos de varias sucursales a la vez suele ser el certificado digital vencido.
+ */
+function rechazosEnvio(documentos) {
+  const r = documentos.filter((d) => d.rechazoEnvio);
+  if (!r.length) return null;
+  const fechas = r.map((d) => d.fecha).filter(Boolean).sort();
+  return {
+    documentos: r.length,
+    monto: Math.round(r.reduce((s, d) => s + (d.montoSisgen ?? 0), 0)),
+    desde: fechas[0] ?? null,
+    hasta: fechas.at(-1) ?? null,
+    sucursales: [...new Set(r.map((d) => d.sucursal).filter(Boolean))].sort(),
+    porFirma: r.filter((d) => /firma o el certificado/.test(d.motivo ?? '')).length,
+  };
 }
 
 const fmtN = (n) => Number(n).toLocaleString('es-CL');

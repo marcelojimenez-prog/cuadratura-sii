@@ -50,7 +50,7 @@ export function vincularAgente(agente, empresa) {
   const rut = empresa?.rut ? normalizarRut(empresa.rut) : null;
   if (agente.sucursal_id) {
     if (rut && rut !== agente.rut) throw conflicto(`Este agente es de ${agente.rut}, pero el equipo informa ${rut}`);
-    return agente;
+    return renombrarSiCambio(agente, empresa);
   }
   if (!rut || !/^\d{7,8}-[\dK]$/.test(rut)) throw conflicto('El agente no pudo leer el RUT de empres.dbf', 400);
   const razonSocial = texto(empresa.razonSocial, 100) ?? rut;
@@ -64,12 +64,31 @@ export function vincularAgente(agente, empresa) {
   if (agente.cliente_id) d.prepare('UPDATE empresas SET cliente_id = COALESCE(cliente_id, ?) WHERE rut = ?').run(agente.cliente_id, rut);
   const sucId = sucursalParecida(d, rut, codigoDe(nombre)) ?? guardarSucursal({ rutEmpresa: rut, codigo: codigoDe(nombre), nombre });
   const otro = d.prepare('SELECT id, activo FROM agentes WHERE sucursal_id = ? AND id <> ?').get(sucId, agente.id);
-  if (otro?.activo) throw conflicto(`La sucursal ${d.prepare('SELECT nombre FROM sucursales WHERE id = ?').get(sucId)?.nombre ?? nombre} ya tiene un agente conectado (desactívalo en el portal si se reinstala en otro equipo)`);
+  if (otro?.activo) throw conflicto(`La sucursal ${d.prepare('SELECT nombre FROM sucursales WHERE id = ?').get(sucId)?.nombre ?? nombre} ya tiene un agente conectado (si se cambió de equipo, desactiva el agente anterior en Agentes instalados)`);
   // Un agente desactivado de esa sucursal se reemplaza por el nuevo
   if (otro) d.prepare('DELETE FROM agentes WHERE id = ?').run(otro.id);
-  d.prepare('UPDATE agentes SET sucursal_id = ? WHERE id = ?').run(sucId, agente.id);
+  d.prepare('UPDATE agentes SET sucursal_id = ?, nombre_sistema = ? WHERE id = ?').run(sucId, texto(empresa.nombreSistema, 60), agente.id);
   const nombreSuc = d.prepare('SELECT nombre FROM sucursales WHERE id = ?').get(sucId)?.nombre ?? nombre;
   return { ...agente, sucursal_id: sucId, sucursal: nombreSuc, rut };
+}
+
+/**
+ * Nombre de la sucursal cambiado en Sisgen (EMPNOM de empres.dbf): se renombra la sucursal del portal.
+ * Solo cuando el nombre de empres cambia respecto del último informado; así no se pisan los nombres que se
+ * pusieron a mano en el portal (p. ej. "Exposición" para "TOP DRINKS EXPOSICION").
+ */
+function renombrarSiCambio(agente, empresa) {
+  const nuevo = texto(empresa?.nombreSistema, 60);
+  if (!nuevo) return agente;
+  const d = getDb();
+  const anterior = d.prepare('SELECT nombre_sistema FROM agentes WHERE id = ?').get(agente.id)?.nombre_sistema ?? null;
+  if (anterior === nuevo) return agente;
+  d.prepare('UPDATE agentes SET nombre_sistema = ? WHERE id = ?').run(nuevo, agente.id);
+  if (anterior === null) return agente; // primera vez que se anota: se conserva el nombre actual del portal
+  const nombre = nombreBonito(nuevo);
+  d.prepare('UPDATE sucursales SET nombre = ? WHERE id = ?').run(nombre, agente.sucursal_id);
+  console.log(`[agente] ${agente.rut}: sucursal "${agente.sucursal}" renombrada a "${nombre}" (cambió en empres.dbf)`);
+  return { ...agente, sucursal: nombre };
 }
 
 /**
@@ -87,6 +106,14 @@ function sucursalParecida(d, rut, codigo) {
 
 export function activarAgente(sucursalId, activo) {
   return getDb().prepare('UPDATE agentes SET activo = ? WHERE sucursal_id = ?').run(activo ? 1 : 0, sucursalId).changes > 0;
+}
+
+/**
+ * Activa o desactiva un agente. Desactivado ya no puede enviar nada, y si el cliente cambió de equipo,
+ * el agente que se instale en el equipo nuevo toma su lugar en la sucursal (los documentos no se tocan).
+ */
+export function activarAgentePorId(id, activo) {
+  return getDb().prepare('UPDATE agentes SET activo = ? WHERE id = ?').run(activo ? 1 : 0, id).changes > 0;
 }
 
 /** Agente (con su sucursal y RUT) que corresponde a una llave vigente, o null. */
@@ -138,15 +165,19 @@ const fechaIso = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? v : null)
  */
 export function guardarTrazas(agente, trazas) {
   let guardadas = 0, nuevos = 0, descartadas = 0;
+  const reenviados = [];
   transaccion((d) => {
     const env = d.prepare(
       `INSERT INTO envios_sii (rut_emisor, tipo_sii, folio, sucursal_id, fecha, emitido_en, enviado_en, track_id,
                                estado_envio, estado_sii, detalle_sii, actualizado_en)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
        ON CONFLICT(rut_emisor, tipo_sii, folio) DO UPDATE SET
-         sucursal_id = excluded.sucursal_id, fecha = excluded.fecha, emitido_en = excluded.emitido_en,
+         sucursal_id = excluded.sucursal_id, fecha = excluded.fecha, emitido_en = COALESCE(excluded.emitido_en, emitido_en),
          enviado_en = excluded.enviado_en, track_id = excluded.track_id, estado_envio = excluded.estado_envio,
-         estado_sii = excluded.estado_sii, detalle_sii = excluded.detalle_sii, actualizado_en = datetime('now')`
+         estado_sii = excluded.estado_sii, detalle_sii = excluded.detalle_sii, actualizado_en = datetime('now')
+       -- Sisgen anota cada boleta en dos tablas: trazadte (sin datos de envío) y trazabol (con el Track ID y la
+       -- respuesta del SII). La traza sin Track ID no borra la que sí lo tiene.
+       WHERE excluded.track_id IS NOT NULL OR envios_sii.track_id IS NULL`
     );
     const doc = d.prepare(
       `INSERT INTO docs_sisgen (rut_emisor, sucursal_id, periodo, tipo_sisgen, tipo_sii, folio, fecha, rut_receptor,
@@ -154,18 +185,46 @@ export function guardarTrazas(agente, trazas) {
        VALUES (?,?,?,?,?,?,?,?,?,?,'AGENTE')
        ON CONFLICT(sucursal_id, periodo, tipo_sisgen, folio) DO NOTHING`
     );
+    const previo = d.prepare('SELECT track_id, estado_sii, fecha FROM envios_sii WHERE rut_emisor = ? AND tipo_sii = ? AND folio = ?');
+    const marcarReenvio = d.prepare("UPDATE envios_sii SET reenviado_en = datetime('now') WHERE rut_emisor = ? AND tipo_sii = ? AND folio = ?");
+    const ayer = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     for (const t of trazas) {
       const tipo = Number(t.tipo), folio = Number(t.folio), fecha = fechaIso(t.fecha);
       if (!TIPO_SISGEN_POR_SII[tipo] || !Number.isInteger(folio) || folio <= 0 || !fecha) { descartadas++; continue; }
+      const track = texto(t.trackId, 20), estadoSii = texto(t.estadoSii, 10);
+      const ant = previo.get(agente.rut, tipo, folio);
       env.run(agente.rut, tipo, folio, agente.sucursal_id, fecha, texto(t.emitido, 19), texto(t.enviado, 19),
-        texto(t.trackId, 20), texto(t.estadoEnvio, 10), texto(t.estadoSii, 10), texto(t.detalleSii, 60));
+        track, texto(t.estadoEnvio, 10), estadoSii, texto(t.detalleSii, 60));
+      if (ant && esReenvio(ant, track, estadoSii, ayer, t.enviado)) {
+        marcarReenvio.run(agente.rut, tipo, folio);
+        reenviados.push({ tipo, folio, periodo: fecha.slice(0, 7) });
+      }
       guardadas++;
       const r = doc.run(agente.rut, agente.sucursal_id, fecha.slice(0, 7), TIPO_SISGEN_POR_SII[tipo], tipo, folio, fecha,
         texto(t.rutReceptor, 12), texto(t.nombreReceptor, 60), Number(t.monto) || 0);
       nuevos += r.changes;
     }
   });
-  return { guardadas, nuevos, descartadas };
+  return { guardadas, nuevos, descartadas, reenviados };
+}
+
+// Respuestas del SII que no son un rechazo (en proceso / aceptado)
+const ESTADOS_ENVIO_OK = new Set(['DOK', 'EPR', 'REC', 'RPR', 'RLV', 'SOK', 'CRT', 'FOK', 'PDR']);
+
+/**
+ * ¿La traza nueva es un documento republicado en Sisgen? Debe haberse enviado recién (desde ayer) y, además,
+ * haber cambiado su Track ID, haberse enviado por fin uno de días anteriores que no tenía Track ID, o haber
+ * cambiado la respuesta de uno que el SII había rechazado.
+ */
+function esReenvio(ant, track, estadoSii, ayer, enviado) {
+  if (!track) return false;
+  // TRAENVIO viene como DD-MM-AAAA HH:MM:SS
+  const m = /^(\d{2})-(\d{2})-(\d{4})/.exec(String(enviado ?? ''));
+  if (!m || `${m[3]}-${m[2]}-${m[1]}` < ayer) return false;
+  if (ant.track_id && ant.track_id !== track) return true;
+  if (!ant.track_id) return ant.fecha < ayer;
+  const antes = String(ant.estado_sii ?? '').toUpperCase();
+  return !!antes && !ESTADOS_ENVIO_OK.has(antes) && antes !== String(estadoSii ?? '').toUpperCase();
 }
 
 // ---------- XML de documentos ----------
