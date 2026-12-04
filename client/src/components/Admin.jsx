@@ -20,7 +20,7 @@ export default function Admin({ usuarioActual, pestanaInicial = 'usuarios', titu
     try {
       const r = await fn();
       if (r?.claveTemporal) setClave({ usuario: r.usuario, claveTemporal: r.claveTemporal });
-      if (exito) setAviso({ tipo: 'success', texto: exito });
+      if (exito) setAviso({ tipo: 'success', texto: typeof exito === 'function' ? exito(r) : exito });
       await cargar();
       return true;
     } catch (e) {
@@ -31,6 +31,7 @@ export default function Admin({ usuarioActual, pestanaInicial = 'usuarios', titu
 
   const sinCliente = datos?.empresas.filter((e) => !e.cliente_id).length ?? 0;
   const pestanas = [
+    ['solicitudes', 'Solicitudes', datos?.solicitudesPendientes ? <span className="badge text-bg-danger ms-1" title="Pendientes de aprobar">{datos.solicitudesPendientes}</span> : null],
     ['usuarios', 'Usuarios', datos?.usuarios.length],
     ['clientes', 'Clientes', datos?.clientes.length],
     ['empresas', 'Razones sociales', sinCliente ? <span className="badge text-bg-warning ms-1" title="Sin cliente asignado">{sinCliente}</span> : datos?.empresas.length],
@@ -68,6 +69,7 @@ export default function Admin({ usuarioActual, pestanaInicial = 'usuarios', titu
       {datos && pestana === 'usuarios' && <Usuarios datos={datos} usuarioActual={usuarioActual} ejecutar={ejecutar} />}
       {datos && pestana === 'clientes' && <Clientes datos={datos} ejecutar={ejecutar} />}
       {datos && pestana === 'empresas' && <Empresas datos={datos} ejecutar={ejecutar} />}
+      {datos && pestana === 'solicitudes' && <Solicitudes datos={datos} ejecutar={ejecutar} />}
       {pestana === 'ingresos' && <Ingresos />}
     </>
   );
@@ -81,10 +83,11 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
 
   const crear = async (e) => {
     e.preventDefault();
-    const ok = await ejecutar(() => api('/api/admin/usuarios', { metodo: 'POST', cuerpo: nuevo }), `Usuario ${nuevo.usuario} creado`);
+    const ok = await ejecutar(() => api('/api/admin/usuarios', { metodo: 'POST', cuerpo: nuevo }),
+      `Usuario ${nuevo.rol === 'cliente' ? nuevo.correo : nuevo.usuario} creado`);
     if (ok) setNuevo(null);
   };
-  const lista = datos.usuarios.filter((u) => !filtro || `${u.usuario} ${u.nombre} ${u.cliente ?? 'sisgen'}`.toLowerCase().includes(filtro.toLowerCase()));
+  const lista = datos.usuarios.filter((u) => !filtro || `${u.usuario} ${u.correo ?? ''} ${u.nombre} ${u.cliente ?? 'sisgen'}`.toLowerCase().includes(filtro.toLowerCase()));
 
   return (
     <>
@@ -94,7 +97,7 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
         <div className="flex-grow-1" />
         {!nuevo && (
           <button type="button" className="btn btn-sm btn-primary boton-marca"
-            onClick={() => setNuevo({ usuario: '', nombre: '', rol: 'cliente', clienteId: clientesActivos[0]?.id ?? '' })}>
+            onClick={() => setNuevo({ usuario: '', correo: '', nombre: '', rol: 'cliente', clienteId: clientesActivos[0]?.id ?? '' })}>
             + Nuevo usuario
           </button>
         )}
@@ -104,11 +107,27 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
         <form className="card tarjeta mb-3" onSubmit={crear}>
           <div className="card-header">Nuevo usuario</div>
           <div className="card-body row g-3">
-            <div className="col-md-3">
-              <label className="form-label small" htmlFor="nu-usuario">Usuario (para ingresar)</label>
-              <input id="nu-usuario" className="form-control" autoFocus value={nuevo.usuario} placeholder="ej: juan.perez"
-                onChange={(e) => setNuevo({ ...nuevo, usuario: e.target.value.trim() })} />
-            </div>
+            {nuevo.rol === 'cliente' ? (
+              <div className="col-md-3">
+                <label className="form-label small" htmlFor="nu-correo">Correo (será su usuario para entrar)</label>
+                <input id="nu-correo" type="email" className="form-control" autoFocus value={nuevo.correo} placeholder="contacto@empresa.cl"
+                  onChange={(e) => setNuevo({ ...nuevo, correo: e.target.value.trim() })} />
+                <div className="form-text">Aquí le llegarán los avisos del portal.</div>
+              </div>
+            ) : (
+              <>
+                <div className="col-md-3">
+                  <label className="form-label small" htmlFor="nu-usuario">Usuario (para ingresar)</label>
+                  <input id="nu-usuario" className="form-control" autoFocus value={nuevo.usuario} placeholder="ej: juan.perez"
+                    onChange={(e) => setNuevo({ ...nuevo, usuario: e.target.value.trim() })} />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label small" htmlFor="nu-correo">Correo (opcional)</label>
+                  <input id="nu-correo" type="email" className="form-control" value={nuevo.correo} placeholder="nombre@sisgenchile.cl"
+                    onChange={(e) => setNuevo({ ...nuevo, correo: e.target.value.trim() })} />
+                </div>
+              </>
+            )}
             <div className="col-md-3">
               <label className="form-label small" htmlFor="nu-nombre">Nombre</label>
               <input id="nu-nombre" className="form-control" value={nuevo.nombre} onChange={(e) => setNuevo({ ...nuevo, nombre: e.target.value })} />
@@ -129,7 +148,8 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
               </select>
             </div>
             <div className="col-12 d-flex gap-2">
-              <button type="submit" className="btn btn-primary boton-marca" disabled={!nuevo.usuario || !nuevo.nombre}>Crear y generar clave temporal</button>
+              <button type="submit" className="btn btn-primary boton-marca"
+                disabled={!nuevo.nombre || (nuevo.rol === 'cliente' ? !nuevo.correo : !nuevo.usuario)}>Crear y generar clave temporal</button>
               <button type="button" className="btn btn-link" onClick={() => setNuevo(null)}>Cancelar</button>
             </div>
           </div>
@@ -140,7 +160,7 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
         <div className="table-responsive">
           <table className="table table-hover align-middle mb-0">
             <thead className="table-light">
-              <tr><th>Usuario</th><th>Nombre</th><th>Acceso</th><th>Estado</th><th>Último ingreso</th><th className="text-end">Acciones</th></tr>
+              <tr><th>Usuario</th><th>Correo</th><th>Nombre</th><th>Acceso</th><th>Estado</th><th>Último ingreso</th><th className="text-end">Acciones</th></tr>
             </thead>
             <tbody>
               {lista.map((u) => {
@@ -148,6 +168,18 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
                 return (
                   <tr key={u.id} className={u.activo ? '' : 'text-secondary'}>
                     <td><code>{u.usuario}</code>{yo && <span className="badge text-bg-light ms-1">tú</span>}</td>
+                    <td className="small">
+                      {/* Correo para los avisos: se agrega o cambia aquí (en clientes nuevos es su mismo usuario) */}
+                      <button type="button" className={`btn btn-link btn-sm p-0 text-start ${u.correo ? 'text-body' : ''}`} title="Cambiar el correo"
+                        onClick={() => {
+                          const c = window.prompt(`Correo de ${u.nombre} (para los avisos del portal). Déjalo vacío para quitarlo.`, u.correo ?? '');
+                          if (c == null) return;
+                          ejecutar(() => api(`/api/admin/usuarios/${u.id}`, { metodo: 'PATCH', cuerpo: { correo: c.trim() } }),
+                            c.trim() ? `Correo de ${u.nombre}: ${c.trim().toLowerCase()}` : `Se quitó el correo de ${u.nombre}`);
+                        }}>
+                        {u.correo ?? '+ agregar correo'}
+                      </button>
+                    </td>
                     <td>{u.nombre}</td>
                     <td>
                       {u.rol === 'admin' ? <span className="badge text-bg-dark">Equipo Sisgen</span> : (
@@ -356,6 +388,117 @@ function Ingresos() {
           </table>
         </div>
       </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- Solicitudes de acceso
+const formatoRut = (r) => { const [c, dv] = String(r ?? '').split('-'); return c ? `${Number(c).toLocaleString('es-CL')}-${dv}` : '—'; };
+
+/**
+ * Personas que pidieron acceso desde la pantalla de ingreso. El cliente se sugiere por el RUT que escribieron,
+ * pero hay que confirmarlo: aprobar crea su usuario (su correo) y muestra la clave temporal para entregársela.
+ */
+function Solicitudes({ datos, ejecutar }) {
+  const [filas, setFilas] = useState(null);
+  const [elegido, setElegido] = useState({}); // id solicitud -> cliente elegido
+  const [verResueltas, setVerResueltas] = useState(false);
+  const [correo, setCorreo] = useState(null); // { configurado, soporte }
+  useEffect(() => { api('/api/admin/correos').then(setCorreo).catch(() => setCorreo(null)); }, []);
+  const cargarSolicitudes = useCallback(() => api('/api/admin/solicitudes').then(setFilas).catch(() => setFilas([])), []);
+  useEffect(() => { cargarSolicitudes(); }, [cargarSolicitudes, datos]);
+  const clientesActivos = datos.clientes.filter((c) => c.activo);
+  const lista = (filas ?? []).filter((x) => verResueltas || x.estado === 'pendiente');
+
+  const aprobar = (x) => {
+    const cid = elegido[x.id] ?? x.cliente_sugerido;
+    const cliente = datos.clientes.find((c) => c.id === Number(cid));
+    if (!cliente) return;
+    if (!window.confirm(`¿Dar acceso a ${x.nombre} (${x.correo}) al cliente ${cliente.nombre}? Verá todas sus razones sociales.`)) return;
+    ejecutar(() => api(`/api/admin/solicitudes/${x.id}/aprobar`, { metodo: 'POST', cuerpo: { clienteId: Number(cid) } }),
+      (r) => `${x.nombre} ya tiene acceso a ${cliente.nombre}. ` + (r?.correoEnviado
+        ? `Se le envió su clave temporal a ${x.correo}.`
+        : 'No se pudo enviar el correo: entrégale tú la clave temporal de arriba.'));
+  };
+  const rechazar = (x) => {
+    if (!window.confirm(`¿Rechazar la solicitud de ${x.nombre} (${x.correo})?`)) return;
+    ejecutar(() => api(`/api/admin/solicitudes/${x.id}/rechazar`, { metodo: 'POST' }), `Solicitud de ${x.nombre} rechazada`);
+  };
+
+  if (!filas) return <div className="text-secondary">Cargando…</div>;
+  return (
+    <>
+      <div className="d-flex flex-wrap align-items-center gap-3 mb-3">
+        <div className="text-secondary small flex-grow-1">
+          Personas que pidieron acceso desde la pantalla de ingreso. Confirma que trabajan en la empresa antes de aprobar.
+        </div>
+        <div className="form-check mb-0">
+          <input id="ver-resueltas" type="checkbox" className="form-check-input" checked={verResueltas} onChange={(e) => setVerResueltas(e.target.checked)} />
+          <label htmlFor="ver-resueltas" className="form-check-label small">Ver también las resueltas</label>
+        </div>
+      </div>
+      {correo && !correo.configurado && (
+        <div className="alert alert-warning py-2 small">
+          <strong>El envío de correos aún no está configurado.</strong> Las solicitudes no le llegan a {correo.soporte} y, al aprobar,
+          la clave temporal hay que entregarla a mano. Se activa agregando la cuenta de envío en la configuración del servidor.
+        </div>
+      )}
+      {correo?.configurado && (
+        <div className="small text-secondary mb-2">Cada solicitud nueva se avisa a {correo.soporte}; al aprobar, la persona recibe su clave por correo.</div>
+      )}
+      {!lista.length ? (
+        <div className="alert alert-light border">No hay solicitudes pendientes.</div>
+      ) : (
+        <div className="card tarjeta">
+          <div className="table-responsive">
+            <table className="table align-middle mb-0">
+              <thead className="table-light">
+                <tr><th>Persona</th><th>RUT que indicó</th><th>Cliente</th><th>Fecha</th><th className="text-end">Acciones</th></tr>
+              </thead>
+              <tbody>
+                {lista.map((x) => (
+                  <tr key={x.id} className={x.estado === 'pendiente' ? '' : 'text-secondary'}>
+                    <td>
+                      <div className="fw-semibold">{x.nombre}</div>
+                      <div className="small">{x.correo}{x.telefono ? ` · ${x.telefono}` : ''}</div>
+                    </td>
+                    <td className="small">
+                      <div>{formatoRut(x.rut_empresa)}</div>
+                      {x.razon_social
+                        ? <div className="text-secondary">{x.razon_social}</div>
+                        : <span className="badge text-bg-warning">RUT no está en el portal</span>}
+                    </td>
+                    <td style={{ minWidth: '14rem' }}>
+                      {x.estado === 'pendiente' ? (
+                        <select className="form-select form-select-sm" aria-label={`Cliente para ${x.nombre}`}
+                          value={elegido[x.id] ?? x.cliente_sugerido ?? ''} onChange={(e) => setElegido({ ...elegido, [x.id]: e.target.value })}>
+                          <option value="">Elige el cliente…</option>
+                          {clientesActivos.map((c) => <option key={c.id} value={c.id}>{c.nombre}{c.id === x.cliente_sugerido ? ' (sugerido por el RUT)' : ''}</option>)}
+                        </select>
+                      ) : (
+                        <span className={`badge ${x.estado === 'aprobada' ? 'text-bg-success' : 'text-bg-secondary'}`}>
+                          {x.estado === 'aprobada' ? 'Aprobada' : 'Rechazada'}
+                        </span>
+                      )}
+                      {x.estado !== 'pendiente' && x.resuelto_por && <div className="small text-secondary">por {x.resuelto_por}</div>}
+                    </td>
+                    <td className="small text-nowrap">{fechaHora(x.creado_en)}</td>
+                    <td className="text-end text-nowrap">
+                      {x.estado === 'pendiente' && (
+                        <>
+                          <button type="button" className="btn btn-sm btn-success me-1" disabled={!(elegido[x.id] ?? x.cliente_sugerido)}
+                            onClick={() => aprobar(x)}>Aprobar</button>
+                          <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => rechazar(x)}>Rechazar</button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </>
   );
 }

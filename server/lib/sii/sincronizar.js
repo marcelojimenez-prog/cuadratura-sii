@@ -7,8 +7,10 @@
 // remoto (el agente del cliente consulta con SU certificado, que nunca sale de su servidor).
 import {
   guardarEmpresa, guardarSincronizacionRcv, boletasSospechosas, guardarDocsSii, rangosCaf, conteoSisgenPorTipo,
-  reemplazarFoliosExternos, docsSisgenDeTipo, boletasConProblemaApi, docsParaConsultarEstado,
+  reemplazarFoliosExternos, docsSisgenDeTipo, boletasConProblemaApi, docsParaConsultarEstado, borrarConsultasDeIntentos,
+  boletasReenviadas,
 } from '../../db.js';
+import { intentosSinTimbre } from '../cuadratura/motor.js';
 import { verificarBoletas, requiereBarrido } from './verificacionBoletas.js';
 import { huecosCaf, detectarFoliosExternos, existenciaDesdeCodigo } from './foliosExternos.js';
 import { estadoDesdeApi } from './boletas.js';
@@ -78,10 +80,20 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
     return filas.filter((f) => f.estado !== 'ACEPTADO');
   };
 
-  // 1) Sospechosas (sin XML o en blanco) y las que ya tenían problema en una consulta anterior
-  const previas = boletasConProblemaApi(emp.rut, periodo);
+  // Intentos sin timbre (folio de otra sucursal sin XML, ver intentosSinTimbre): no se consultan, porque ese
+  // folio en el SII es el documento de la otra sucursal; y se borra lo que se haya guardado de consultas anteriores
+  const sinXmlMes = boletasSospechosas(emp.rut, periodo);
+  const clavesIntento = intentosSinTimbre(sinXmlMes, rangosCaf(emp.rut));
+  const esIntento = (b) => !!b.sin_xml && clavesIntento.has(`${b.tipo_sii}-${b.folio}`);
+  const intentos = sinXmlMes.filter(esIntento);
+  const borradas = borrarConsultasDeIntentos(emp.rut, periodo, intentos);
+  if (intentos.length) log(`  · ${intentos.length} intento(s) con folio de otra sucursal sin timbrar: no se consultan` + (borradas ? ` (${borradas} respuesta(s) anterior(es) borrada(s))` : ''));
+
+  // 1) Sospechosas (sin XML o en blanco), las que ya tenían problema en una consulta anterior y las recién
+  //    republicadas en Sisgen (así el portal muestra al momento si el SII ya las aceptó)
+  const previas = [...boletasConProblemaApi(emp.rut, periodo), ...boletasReenviadas(emp.rut, periodo)].filter((b) => !esIntento(b));
   const marcadas = new Set(previas.map((b) => `${b.tipo_sii}-${b.folio}`));
-  const sospechosas = [...new Map([...boletasSospechosas(emp.rut, periodo), ...previas]
+  const sospechosas = [...new Map([...boletasSospechosas(emp.rut, periodo).filter((b) => !esIntento(b)), ...previas]
     .map((b) => [`${b.tipo_sii}-${b.folio}`, b])).values()];
   if (sospechosas.length) {
     const conProblema = guardarResultados(await verificarBoletas(sospechosas, consultar), marcadas);
@@ -93,7 +105,7 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
   for (const r of resumen) {
     if (!barrido) break; // consulta rápida (cada pocos minutos): sin revisar todas las boletas una por una
     if (r.tipoIngreso !== 'RESUMEN' || ![39, 41].includes(r.tipoSii)) continue;
-    const boletas = docsSisgenDeTipo(emp.rut, periodo, r.tipoSii);
+    const boletas = docsSisgenDeTipo(emp.rut, periodo, r.tipoSii).filter((b) => !esIntento(b));
     const conocidas = boletasConProblemaApi(emp.rut, periodo).filter((b) => b.tipo_sii === r.tipoSii);
     const sumar = (l) => l.reduce((s, b) => s + (b.total ?? 0), 0);
     const datos = { sisgenDocs: boletas.length, sisgenMonto: sumar(boletas), siiDocs: r.totDoc, siiMonto: r.montoTotal,

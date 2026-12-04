@@ -237,3 +237,79 @@ test('compras: guarda solo los XML recibidos por la razón social, una vez por d
   assert.deepEqual([lista[0].rutEmisor, lista[0].razonSocial, lista[0].folio, lista[0].total], ['77777777-7', 'PROVEEDOR ÑANDÚ SPA', 55, 1190]);
   assert.ok(rutaCompra('11111111-1', '77777777-7', 33, 55));
 });
+
+test('cambio de equipo: al desactivar el agente en el portal, el nuevo se instala en la misma sucursal', async () => {
+  const { generarLlaveInstalacion, activarAgentePorId } = await import('../agentes.js');
+  const c = getDb().prepare("INSERT INTO clientes (nombre) VALUES ('Cliente Cambia Equipo') RETURNING id").get();
+  const emp = { rut: '44444444-4', razonSocial: 'CAMBIA EQUIPO SPA', nombreSistema: 'LOCAL CENTRO' };
+  const k1 = generarLlaveInstalacion(c.id);
+  assert.equal((await pedir('/hola', { empresa: emp }, k1)).status, 200);
+  const viejo = getDb().prepare("SELECT a.id, a.sucursal_id FROM agentes a JOIN sucursales s ON s.id = a.sucursal_id WHERE s.rut_empresa = '44444444-4'").get();
+  const k2 = generarLlaveInstalacion(c.id);
+  assert.equal((await pedir('/hola', { empresa: emp }, k2)).status, 409); // el equipo antiguo sigue registrado
+  assert.equal(activarAgentePorId(viejo.id, false), true);
+  assert.equal((await pedir('/hola', { empresa: emp }, k1)).status, 403); // el equipo antiguo ya no puede enviar
+  assert.equal((await pedir('/hola', { empresa: emp }, k2)).status, 200);
+  const nuevo = getDb().prepare('SELECT sucursal_id FROM agentes WHERE sucursal_id = ?').get(viejo.sucursal_id);
+  assert.ok(nuevo); // misma sucursal: sus documentos siguen ahí
+});
+
+test('la traza de trazadte sin Track ID no borra la respuesta del SII que trajo trazabol', async () => {
+  const base = { tipo: 39, folio: 9001, fecha: '2026-11-30', monto: 1000 };
+  await pedir('/trazas', { trazas: [{ ...base, trackId: '555', estadoEnvio: 'REC', estadoSii: 'FAU', detalleSii: 'Rechazado' }] });
+  await pedir('/trazas', { trazas: [{ ...base }] }); // la misma boleta, desde trazadte (sin envío)
+  const e = getDb().prepare('SELECT track_id, estado_sii FROM envios_sii WHERE tipo_sii = 39 AND folio = 9001').get();
+  assert.equal(e.track_id, '555');
+  assert.equal(e.estado_sii, 'FAU');
+});
+
+test('boleta rechazada republicada en Sisgen (Track ID nuevo): queda marcada para verificarla al SII en seguida', async () => {
+  const { boletasReenviadas } = await import('../db.js');
+  const hoy = new Date();
+  const enviado = (d) => `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()} 10:00:00`;
+  const base = { tipo: 39, folio: 9101, fecha: '2026-11-30', monto: 2000 };
+  const r1 = await pedir('/trazas', { trazas: [{ ...base, trackId: '700', enviado: '30-11-2026 10:00:00', estadoEnvio: 'REC', estadoSii: 'FAU' }] });
+  assert.equal(r1.json.reenviados, undefined); // la respuesta al agente no cambia
+  assert.equal(boletasReenviadas('11111111-1', '2026-11').some((b) => b.folio === 9101), false);
+  // La misma traza otra vez (sin republicar): no cuenta
+  await pedir('/trazas', { trazas: [{ ...base, trackId: '700', enviado: '30-11-2026 10:00:00', estadoEnvio: 'REC', estadoSii: 'FAU' }] });
+  assert.equal(boletasReenviadas('11111111-1', '2026-11').some((b) => b.folio === 9101), false);
+  // Republicada hoy con un Track ID nuevo
+  await pedir('/trazas', { trazas: [{ ...base, trackId: '701', enviado: enviado(hoy), estadoEnvio: 'REC', estadoSii: 'DOK' }] });
+  assert.equal(boletasReenviadas('11111111-1', '2026-11').some((b) => b.folio === 9101), true);
+});
+
+test('primera carga del agente (trazadte y luego trazabol de días anteriores): no se toma como republicación', async () => {
+  const { boletasReenviadas } = await import('../db.js');
+  const base = { tipo: 39, folio: 9102, fecha: '2026-11-29', monto: 3000 };
+  await pedir('/trazas', { trazas: [{ ...base }] });
+  await pedir('/trazas', { trazas: [{ ...base, trackId: '800', enviado: '29-11-2026 12:00:00', estadoEnvio: 'REC', estadoSii: 'DOK' }] });
+  assert.equal(boletasReenviadas('11111111-1', '2026-11').some((b) => b.folio === 9102), false);
+});
+
+test('nombre de la sucursal cambiado en empres.dbf: el portal la renombra (sin pisar el nombre puesto a mano)', async () => {
+  const { generarLlaveInstalacion } = await import('../agentes.js');
+  const c = getDb().prepare("INSERT INTO clientes (nombre) VALUES ('Cliente Renombra') RETURNING id").get();
+  const k = generarLlaveInstalacion(c.id);
+  const emp = (nombreSistema) => ({ rut: '88888888-8', razonSocial: 'RENOMBRA SPA', nombreSistema });
+  const r0 = await pedir('/hola', { empresa: emp('LOCAL VIEJO') }, k);
+  assert.equal(r0.status, 200, JSON.stringify(r0.json));
+  assert.equal(r0.json.sucursal, 'Local Viejo');
+  const suc = () => getDb().prepare("SELECT nombre FROM sucursales WHERE rut_empresa = '88888888-8'").get().nombre;
+  // Nombre puesto a mano en el portal: mientras empres no cambie, se respeta
+  getDb().prepare("UPDATE sucursales SET nombre = 'Centro' WHERE rut_empresa = '88888888-8'").run();
+  await pedir('/hola', { empresa: emp('LOCAL VIEJO') }, k);
+  assert.equal(suc(), 'Centro');
+  // Cambió en Sisgen: se renombra
+  const r = await pedir('/hola', { empresa: emp('LOCAL NUEVO') }, k);
+  assert.equal(r.json.sucursal, 'Local Nuevo');
+  assert.equal(suc(), 'Local Nuevo');
+});
+
+test('agente que se vinculó antes de anotar el nombre: la primera vez solo lo anota', async () => {
+  getDb().prepare("UPDATE agentes SET nombre_sistema = NULL WHERE sucursal_id = ?").run(sucursalId);
+  await pedir('/hola', { empresa: { rut: '11111111-1', nombreSistema: 'OTRO NOMBRE' } });
+  assert.equal(getDb().prepare('SELECT nombre FROM sucursales WHERE id = ?').get(sucursalId).nombre, 'Casa matriz');
+  await pedir('/hola', { empresa: { rut: '11111111-1', nombreSistema: 'CASA NUEVA' } });
+  assert.equal(getDb().prepare('SELECT nombre FROM sucursales WHERE id = ?').get(sucursalId).nombre, 'Casa Nueva');
+});

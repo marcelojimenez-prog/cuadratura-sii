@@ -99,8 +99,10 @@ namespace SisgenAgente
         public void Ciclo()
         {
             if ((DateTime.Now - ultimoHola).TotalSeconds >= 60) Hola();
-            EnviarTrazas("trazadte.dbf");
-            EnviarTrazas("trazabol.dbf");
+            string desdeTrazas = DesdeTrazas();
+            EnviarTrazas("trazadte.dbf", desdeTrazas);
+            EnviarTrazas("trazabol.dbf", desdeTrazas);
+            if (revisionLargaPendiente) { ultimaTrazaLarga = DateTime.Now; revisionLargaPendiente = false; }
             EnviarXml();
             estado.Guardar();
             EnviarVentasMes();
@@ -204,7 +206,9 @@ namespace SisgenAgente
 
         void Hola()
         {
-            if (empresa == null) empresa = Ventas.Empresa(cfg);
+            // empres.dbf se vuelve a leer en cada saludo: si cambia el nombre de la sucursal en Sisgen, el portal lo ve
+            try { empresa = Ventas.Empresa(cfg) ?? empresa; }
+            catch (Exception e) { if (empresa == null) throw; Log.Error("empres.dbf: " + e.Message); }
             var r = portal.Enviar("/hola", Json.Objeto(new Dictionary<string, object> {
                 { "version", Program.Version }, { "equipo", Environment.MachineName }, { "error", ultimoError }, { "empresa", empresa },
                 { "historial", historial.Resumen() }, { "certificado", sii.EstadoCertificado } }));
@@ -235,12 +239,63 @@ namespace SisgenAgente
         }
 
         // ---------- Seguimiento de envío (trazadte / trazabol) ----------
-        void EnviarTrazas(string tabla)
+        // En cada ciclo se revisan los últimos días (lo que se está emitiendo). Cada 15 minutos, todos los meses
+        // que el portal cuadra: así llegan también el envío de documentos anteriores a la instalación del agente
+        // y los cambios de documentos antiguos (p. ej. una boleta rechazada que se republicó días después).
+        // Si Sisgen modificó las tablas de seguimiento, la revisión completa se adelanta (como mucho una vez por
+        // minuto): una republicación de un documento antiguo llega al portal en uno o dos minutos.
+        DateTime ultimaTrazaLarga = DateTime.MinValue;
+        DateTime modificacionTrazasRevisada = DateTime.MinValue;
+        bool revisionLargaPendiente;
+        const int MinutosTrazaLarga = 15;
+        const int MinutosTrazaLargaConCambios = 1;
+
+        /// <summary>Última modificación de trazadte / trazabol.</summary>
+        DateTime ModificacionTrazas()
+        {
+            var fecha = DateTime.MinValue;
+            foreach (var tabla in new[] { "trazadte.dbf", "trazabol.dbf" })
+            {
+                try
+                {
+                    string ruta = BuscarArchivo(cfg.CarpetaDatos, tabla);
+                    if (ruta == null) continue;
+                    var m = File.GetLastWriteTimeUtc(ruta);
+                    if (m > fecha) fecha = m;
+                }
+                catch (Exception) { }
+            }
+            return fecha;
+        }
+
+        /// <summary>Primer día de los meses que se cuadran (los que pide el portal, el actual y el anterior).</summary>
+        string InicioMesesCuadrados()
+        {
+            var actual = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+            var meses = mesesPortal.Concat(new[] { actual.ToString("yyyy-MM"), actual.AddMonths(-1).ToString("yyyy-MM") });
+            return meses.OrderBy(x => x, StringComparer.Ordinal).First() + "-01";
+        }
+
+        string DesdeTrazas()
+        {
+            string corto = DateTime.Today.AddDays(-cfg.DiasTraza).ToString("yyyy-MM-dd");
+            string largo = InicioMesesCuadrados();
+            estado.ConservarDesde = largo; // lo enviado de esos meses se recuerda (si no, se reenviaría en cada ciclo)
+            double minutos = (DateTime.Now - ultimaTrazaLarga).TotalMinutes;
+            var modificacion = ModificacionTrazas();
+            revisionLargaPendiente = minutos >= MinutosTrazaLarga
+                || (minutos >= MinutosTrazaLargaConCambios && modificacion > modificacionTrazasRevisada);
+            if (revisionLargaPendiente) modificacionTrazasRevisada = modificacion;
+            return revisionLargaPendiente && string.CompareOrdinal(largo, corto) < 0 ? largo : corto;
+        }
+
+        void EnviarTrazas(string tabla, string desde)
         {
             string ruta = BuscarArchivo(cfg.CarpetaDatos, tabla);
             if (ruta == null) return;
-            string desde = DateTime.Today.AddDays(-cfg.DiasTraza).ToString("yyyy-MM-dd");
-            if (string.CompareOrdinal(desde, cfg.Desde) < 0) desde = cfg.Desde;
+            // Cada boleta está en las dos tablas (en trazadte sin datos de envío): se recuerdan por separado para
+            // que una no pise a la otra en cada ciclo
+            string prefijo = tabla.StartsWith("trazabol", StringComparison.OrdinalIgnoreCase) ? "bol:" : "";
             var cambios = new List<KeyValuePair<string, Dictionary<string, object>>>();
             using (var t = new TablaDbf(ruta))
             {
@@ -262,7 +317,7 @@ namespace SisgenAgente
                         { "estadoEnvio", r.Texto("TRAENVSTA") }, { "trackId", r.Texto("TRACKIDEN") },
                         { "estadoSii", r.Texto("TRARECSTA") }, { "detalleSii", r.Texto("TRARECDET") },
                     };
-                    string clave = tipo + "-" + folio;
+                    string clave = prefijo + tipo + "-" + folio;
                     string huella = Json.Objeto(d);
                     if (estado.HuellaTraza(clave) != huella) cambios.Add(new KeyValuePair<string, Dictionary<string, object>>(clave + "|" + fecha + "|" + huella, d));
                 }
@@ -429,6 +484,9 @@ namespace SisgenAgente
             if (File.Exists(fx)) foreach (var l in File.ReadAllLines(fx)) if (l.Length > 0) xml.Add(l);
         }
 
+        /// <summary>Fecha desde la que se recuerdan las trazas enviadas (inicio de los meses que se cuadran).</summary>
+        public string ConservarDesde;
+
         public string HuellaTraza(string clave)
         {
             KeyValuePair<string, string> v;
@@ -442,8 +500,9 @@ namespace SisgenAgente
         public void Guardar()
         {
             if (!cambios) return;
-            // Se olvida lo de hace más de 45 días para que los archivos no crezcan sin fin
+            // Se olvida lo de hace más de 45 días (o anterior a los meses que se cuadran) para que los archivos no crezcan sin fin
             string corte = DateTime.Today.AddDays(-45).ToString("yyyy-MM-dd");
+            if (ConservarDesde != null && string.CompareOrdinal(ConservarDesde, corte) < 0) corte = ConservarDesde;
             var lineas = trazas.Where(kv => string.CompareOrdinal(kv.Value.Key, corte) >= 0)
                                .Select(kv => kv.Key + "\t" + kv.Value.Key + "\t" + kv.Value.Value).ToList();
             EscribirSeguro(Path.Combine(carpeta, "trazas.txt"), lineas);

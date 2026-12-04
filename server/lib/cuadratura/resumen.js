@@ -1,6 +1,6 @@
 // Cuadratura completa y resúmenes por razón social / cliente para las pantallas del portal.
 import {
-  docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, resumenSii, sincronizacionSii, errorSii, foliosExternos, huellaDatos,
+  docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, xmlOtrosMesesPorSucursal, resumenSii, sincronizacionSii, errorSii, foliosExternos, huellaDatos,
   sucursalesConLectura, ultimoFolioUsado, registradosEnOtroMes, registradosEnSuMes, enBlancoConSiiEnSuMes, enviosSii, resultadosEnvioPeriodo, respaldosDocumentos,
   foliosEnOtrosPeriodos, ultimaVentaSucursales,
 } from '../../db.js';
@@ -47,7 +47,7 @@ export function calcularCuadratura(rut, periodo) {
   const sinc = sincronizacionSii(rut, periodo);
   const otrosMeses = xmlOtrosMeses(rut, periodo);
   const respaldos = respaldosDocumentos(rut);
-  const docs = ajustarOtrosMeses(rut, periodo, docsSisgen(rut, periodo), otrosMeses)
+  const docs = ajustarOtrosMeses(rut, periodo, docsSisgen(rut, periodo), otrosMeses, xmlOtrosMesesPorSucursal(rut, periodo))
     .map((d) => ((d.en_blanco || d.sin_xml) && respaldos.has(`${d.tipo_sisgen}-${d.folio}`) ? { ...d, respaldo: { ...respaldos.get(`${d.tipo_sisgen}-${d.folio}`), tipoSisgen: d.tipo_sisgen } } : d));
   const resultado = cuadrar(docs, docsSii(rut, periodo), {
     rangos: rangosCaf(rut),
@@ -71,6 +71,9 @@ export function calcularCuadratura(rut, periodo) {
   if (periodo === `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`) {
     resultado.alertas.push(...alertasVencimiento(cafs, (t, d, h) => ultimoFolioUsado(rut, t, d, h), NOMBRES_SII, hoy));
   }
+  // Ventas de sucursales (o equipos) que no están conectados al portal: el SII tiene documentos cuyos folios
+  // no son de ningún CAF de las sucursales del portal. No son errores del cliente: se muestran como aviso
+  const ventasNoConectadas = marcarVentasNoConectadas(resultado.alertas, cafs);
   // Sucursales que aún no envían sus ventas del mes: mientras falten, el total del mes no se compara con el SII
   // (una diferencia grande por una sucursal sin sincronizar solo asusta al cliente)
   const sucursalesPendientes = sucursalesSinVentas(rut, periodo, hoy);
@@ -102,7 +105,7 @@ export function calcularCuadratura(rut, periodo) {
   const err = errorSii(rut, periodo);
   const siiError = err && (!sinc || err.intentado_en > sinc.consultado_en) ? { mensaje: err.error, en: err.intentado_en } : null;
   return {
-    rut, periodo, siiConsultadoEn: sinc?.consultado_en ?? null, siiError, sucursalesPendientes,
+    rut, periodo, siiConsultadoEn: sinc?.consultado_en ?? null, siiError, sucursalesPendientes, ventasNoConectadas,
     plazoIva: plazoIva(periodo), declarado: mesDeclarado(periodo, hoy), ...resultado,
   };
 }
@@ -128,6 +131,33 @@ export function periodoPorDefecto(e, hoy = new Date()) {
   const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1).toLocaleDateString('sv-SE').slice(0, 7);
   if (!mesDeclarado(anterior, hoy) && e.periodos.includes(anterior)) return anterior;
   return e.ultimoPeriodoSisgen ?? e.periodos[0] ?? null;
+}
+
+/**
+ * Documentos que el SII tiene y Sisgen no, con folio fuera de los CAF de las sucursales del portal, y totales
+ * del mes que no cuadran porque el SII recibió folios de CAF que no son de ninguna sucursal: son ventas de
+ * sucursales sin conectar (o de otro equipo). Pasan a aviso informativo. Devuelve true si hubo alguno.
+ */
+export function marcarVentasNoConectadas(alertas, cafs) {
+  const enCaf = (tipo, folio) => cafs.some((c) => c.tipo_sii === tipo && folio >= c.desde && folio <= c.hasta);
+  const tiposFuera = new Set(alertas.filter((a) => a.codigo === 'FOLIOS_FUERA_DE_SISGEN').map((a) => a.tipoSii));
+  let hubo = false;
+  for (const a of alertas) {
+    if (a.codigo === 'SOLO_EN_SII' && a.folio != null && !enCaf(a.tipoSii, a.folio)) {
+      Object.assign(a, {
+        nivel: 'baja', titulo: 'Emitido fuera de las sucursales conectadas',
+        motivo: 'El SII lo tiene, pero su folio no es de ningún CAF de las sucursales conectadas al portal: se emitió en otra sucursal o equipo',
+      });
+      hubo = true;
+    } else if (a.codigo === 'RESUMEN_DIFERENTE' && a.siiDocs > a.sisgenDocs && tiposFuera.has(a.tipoSii)) {
+      Object.assign(a, {
+        codigo: 'RESUMEN_PENDIENTE', nivel: 'baja', titulo: 'Total del mes pendiente', monto: null,
+        motivo: 'El SII tiene ventas con folios que no son de ninguna sucursal conectada al portal: se comparará cuando estén todas conectadas',
+      });
+      hubo = true;
+    }
+  }
+  return hubo;
 }
 
 const DIAS_TOLERANCIA = 2; // un local puede cerrar el domingo o un feriado
@@ -160,7 +190,11 @@ export function sucursalesSinVentas(rut, periodo, hoy = new Date()) {
  *  - "en blanco" aquí con fecha de otro mes, y el SII lo tiene recibido en el mes de su fecha -> se
  *    cuadra en ese mes (allí aparece como "está en el SII") y aquí no se cuenta.
  */
-export function ajustarOtrosMeses(rut, periodo, docs, otrosMeses) {
+export function ajustarOtrosMeses(rut, periodo, docs, otrosMeses, xmlPorSucursal = null) {
+  // El XML del otro mes tiene que ser de la MISMA sucursal: si es de otra, es otro documento con ese folio (p. ej.
+  // el de la sucursal dueña del CAF cuando esta sucursal intentó usar su folio sin timbrarlo)
+  const tieneXmlOtroMes = (d) => (xmlPorSucursal && d.sucursal_id != null
+    ? xmlPorSucursal.has(`${d.sucursal_id}|${d.tipo_sii}-${d.folio}`) : otrosMeses.has(`${d.tipo_sii}-${d.folio}`));
   const blancos = docs.filter((d) => d.en_blanco && d.tipo_sii).map((d) => `${d.tipo_sii}-${d.folio}`);
   const deOtroMes = registradosEnOtroMes(rut, periodo, blancos);
   const enSuMes = registradosEnSuMes(rut, periodo, docs);
@@ -169,7 +203,7 @@ export function ajustarOtrosMeses(rut, periodo, docs, otrosMeses) {
     .filter((d) => !blancoConSii.has(`${d.tipo_sii}-${d.folio}`))
     .filter((d) => !(d.en_blanco && deOtroMes.has(`${d.tipo_sii}-${d.folio}`)))
     .filter((d) => !(d.fecha && d.fecha.slice(0, 7) !== periodo && enSuMes.has(`${d.tipo_sii}-${d.folio}`)))
-    .map((d) => (d.sin_xml && otrosMeses.has(`${d.tipo_sii}-${d.folio}`) ? { ...d, sin_xml: 0 } : d));
+    .map((d) => (d.sin_xml && tieneXmlOtroMes(d) ? { ...d, sin_xml: 0 } : d));
 }
 
 // Con 150 clientes no se puede recalcular todo en cada visita: el resumen se guarda en memoria
@@ -216,13 +250,16 @@ export function estadoEmpresa(e, periodo = null, { porDefecto = false } = {}) {
 }
 
 // Gravedad para ordenar: primero lo urgente, al final lo que cuadra
-export const GRAVEDAD = { urgente: 0, revisar: 1, sinSii: 2, sinDatos: 3, ok: 4 };
+export const GRAVEDAD = { urgente: 0, revisar: 1, sinVerificar: 2, sinSii: 3, sinDatos: 4, ok: 5 };
 export function gravedadEmpresa(x) {
   if (x.sinDatos) return 'sinDatos';
   // Sin consulta al SII la cuadratura no está hecha: sus "alertas" no son confiables todavía
   if (!x.siiConsultadoEn && !x.esDemo) return 'sinSii';
   if (x.urgentes) return 'urgente';
   if (x.alertas) return 'revisar';
+  // Mes cerrado con documentos que el SII no ha confirmado (p. ej. no se pudo consultar porque el certificado
+  // venció): no se puede decir que "todo cuadra"
+  if (x.sinVerificar > 0 && x.periodo && x.periodo < new Date().toLocaleDateString('sv-SE').slice(0, 7)) return 'sinVerificar';
   return 'ok';
 }
 

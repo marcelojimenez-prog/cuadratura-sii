@@ -256,3 +256,87 @@ test('folio que el SII dijo "no recibido" y luego se eliminó de Sisgen: no apar
   assert.ok(!r.documentos.some((d) => d.folio === 2));
   assert.ok(!r.alertas.some((a) => a.codigo === 'SOLO_EN_SII'));
 });
+
+// Se acabaron los folios de Exposición (CAF hasta 200): Sisgen intentó 201 y 202, que son del CAF de
+// Rojas (sin XML), y la venta salió con el 301 del CAF nuevo de Exposición.
+test('intento sin timbre con folio de otra sucursal: aviso informativo, no se cuadra ni suma', () => {
+  const rangos = [
+    { tipo_sii: 39, desde: 1, hasta: 200, sucursal: 'Exposición' },
+    { tipo_sii: 39, desde: 201, hasta: 300, sucursal: 'Rojas' },
+    { tipo_sii: 39, desde: 301, hasta: 400, sucursal: 'Exposición' },
+  ];
+  const b = (folio, total, extra = {}) => ({ tipo_sii: 39, tipo_sisgen: 'BE', folio, total, sucursal: 'Exposición', fecha: '2026-11-17', ...extra });
+  const docs = [b(200, 4200), b(201, 899, { sin_xml: 1 }), b(202, 899, { sin_xml: 1 }), b(301, 899)];
+  // Respuesta guardada de una consulta anterior hecha con los datos del intento
+  const sii = [{ tipo_sii: 39, folio: 201, total: 899, estado: 'REPARO', motivo: 'Datos NO Coinciden (DNK)', fuente: 'API_BOLETA' }];
+  const r = cuadrar(docs, sii, {
+    rangos, tiposConsultados: new Set([39]),
+    resumenSii: [{ tipo_sii: 39, tipo_ingreso: 'RESUMEN', tot_doc: 2, monto_total: 5099 }],
+  });
+  assert.deepEqual(r.documentos.map((d) => d.folio), [200, 301]);
+  assert.ok(r.documentos.every((d) => d.estado === ESTADOS.OK));
+  assert.equal(r.cuadreTipos.find((t) => t.tipoSii === 39).estado, 'CUADRA');
+  const avisos = r.alertas.filter((a) => a.codigo === 'FOLIO_SIN_TIMBRAR');
+  assert.deepEqual(avisos.map((a) => [a.folio, a.nivel, a.folioReemision]), [[201, 'baja', 301], [202, 'baja', 301]]);
+  assert.match(avisos[0].motivo, /Rojas/);
+  // Ni reparo, ni sin XML, ni "republicar", ni "está en el SII pero no en Sisgen"
+  assert.equal(r.alertas.filter((a) => a.codigo !== 'FOLIO_SIN_TIMBRAR').length, 0);
+});
+
+test('folio de otra sucursal CON XML (CAF prestado de verdad) sigue siendo documento normal', () => {
+  const rangos = [{ tipo_sii: 39, desde: 1, hasta: 100, sucursal: 'A' }, { tipo_sii: 39, desde: 101, hasta: 200, sucursal: 'B' }];
+  const r = cuadrar([{ tipo_sii: 39, tipo_sisgen: 'BE', folio: 150, total: 1000, sucursal: 'A', fecha: '2026-11-01' }], [], { rangos });
+  assert.equal(r.documentos.length, 1);
+  assert.ok(r.alertas.some((a) => a.codigo === 'FOLIO_DE_OTRA_SUCURSAL' || a.codigos?.includes('FOLIO_DE_OTRA_SUCURSAL')));
+  assert.ok(!r.alertas.some((a) => a.codigo === 'FOLIO_SIN_TIMBRAR'));
+});
+
+test('bloque largo de folios de otra sucursal sin XML: ventas reales sin timbrar, siguen como alerta', () => {
+  const rangos = [{ tipo_sii: 39, desde: 1, hasta: 100, sucursal: 'Puente' }, { tipo_sii: 39, desde: 101, hasta: 200, sucursal: 'Blanco' }];
+  const docs = [100, 101, 102, 103, 104, 105].map((folio) =>
+    ({ tipo_sii: 39, tipo_sisgen: 'BE', folio, total: 1000, sucursal: 'Puente', fecha: '2026-09-12', sin_xml: folio > 100 ? 1 : 0 }));
+  const r = cuadrar(docs, [], { rangos });
+  assert.equal(r.documentos.length, 6);
+  assert.ok(!r.alertas.some((a) => a.codigo === 'FOLIO_SIN_TIMBRAR'));
+  assert.equal(r.alertas.filter((a) => a.codigos?.includes('SIN_XML')).length, 5);
+});
+
+// Caso real de un cliente (noviembre 2026): el 30 el certificado estaba vencido y el SII rechazó los envíos (FAU)
+const env = (track_id, estado_sii = null, detalle_sii = null) => ({ track_id, estado_sii, detalle_sii });
+const bol30 = (folio, total, sucursal = 'Centro') => ({ ...bol(folio, total), sucursal, fecha: '2026-11-30' });
+
+test('boletas rechazadas al enviarlas (FAU): rechazadas, aviso general y el resto cuadra con el resumen', () => {
+  const docs = [bol30(1, 1000), bol30(2, 2000), bol30(3, 500)];
+  const envios = new Map([
+    ['39-1', env('100', 'DOK', 'Aceptado')], ['39-2', env('101', 'FAU', 'Rechazado')], ['39-3', env('102', 'FAU', 'Rechazado')],
+  ]);
+  const r = cuadrar(docs, [], { resumenSii: [res(39, 1, 1000)], envios, hoy: '2026-12-04' });
+  assert.equal(estadoDe(r, 1), ESTADOS.OK);
+  assert.equal(estadoDe(r, 2), ESTADOS.RECHAZADO);
+  assert.match(r.documentos.find((d) => d.folio === 2).motivo, /Rechazado por el SII al enviarlo \(FAU/);
+  assert.equal(r.cuadreTipos.find((t) => t.tipoSii === 39).estado, 'CUADRA_SIN_FALTANTES');
+  assert.deepEqual(r.rechazosEnvio, { documentos: 2, monto: 2500, desde: '2026-11-30', hasta: '2026-11-30', sucursales: ['Centro'], porFirma: 0 });
+});
+
+test('sin consulta al SII, las rechazadas al enviarlas igual se informan (no quedan "sin verificar")', () => {
+  const firma = cuadrar([bol30(5, 100)], [], { envios: new Map([['39-5', env('9', 'RFR', 'Rechazado')]]), hoy: '2026-12-04' });
+  assert.match(firma.documentos[0].motivo, /firma o el certificado/);
+  assert.equal(firma.rechazosEnvio.porFirma, 1);
+  const envios = new Map([['39-2', env('101', 'FAU', 'Rechazado')]]);
+  const r = cuadrar([bol30(2, 2000)], [], { envios, hoy: '2026-12-04' });
+  assert.equal(estadoDe(r, 2), ESTADOS.RECHAZADO);
+  assert.ok(r.alertas.some((a) => a.codigo === 'RECHAZADO' && a.folio === 2));
+});
+
+test('boleta sin Track ID en una sucursal que informa sus envíos: Sisgen no la envió', () => {
+  const docs = [bol30(1, 1000), bol30(2, 2000), { ...bol(3, 700), sucursal: 'Otra', fecha: '2026-11-30' }];
+  const envios = new Map([['39-1', env('100', 'DOK', 'Aceptado')], ['39-2', env(null)], ['39-3', env(null)]]);
+  const r = cuadrar(docs, [], { resumenSii: [res(39, 1, 1000)], envios, hoy: '2026-12-04' });
+  assert.equal(estadoDe(r, 2), ESTADOS.FALTA_EN_SII);
+  assert.match(r.documentos.find((d) => d.folio === 2).motivo, /no lo envió/);
+  // En una sucursal cuyo Sisgen no informa ningún envío no se adivina
+  assert.notEqual(estadoDe(r, 3), ESTADOS.FALTA_EN_SII);
+  // Del mismo día de hoy todavía no se avisa (DTESERVICE puede estar enviándola)
+  const hoy = cuadrar([{ ...bol30(1, 1000) }, { ...bol30(2, 2000) }], [], { envios, hoy: '2026-11-30' });
+  assert.notEqual(estadoDe(hoy, 2), ESTADOS.FALTA_EN_SII);
+});

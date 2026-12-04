@@ -17,7 +17,7 @@ namespace SisgenAgente
 {
     public static class Program
     {
-        public const string Version = "1.7.8";
+        public const string Version = "1.8.0";
         public static readonly string Carpeta = AppDomain.CurrentDomain.BaseDirectory;
 
         public static int Main(string[] args)
