@@ -1,9 +1,9 @@
 // Inicio y cierre de sesión. La sesión viaja en una cookie HttpOnly (el navegador no la expone a JS).
 import { Router } from 'express';
-import { iniciarSesion, usuarioDeSesion, cerrarSesion, cambiarClavePropia, HORAS_SESION } from '../usuarios.js';
+import { iniciarSesion, usuarioDeSesion, cerrarSesion, cambiarClavePropia, marcarInduccionVista, HORAS_SESION } from '../usuarios.js';
 import { problemaClave } from '../lib/auth/claves.js';
 import { esCorreo } from '../usuarios.js';
-import { guardarSolicitud, rutValido, avisarSolicitudASoporte } from '../solicitudes.js';
+import { guardarSolicitud, rutValido, avisarSolicitudASoporte, solicitudesActivas } from '../solicitudes.js';
 
 export const COOKIE = 'cs_sesion';
 
@@ -84,6 +84,7 @@ r.post('/login', (req, res) => {
 const solicitudesPorIp = new Map();
 const MAX_SOLICITUDES_IP = 5, VENTANA_SOLICITUDES_MS = 60 * 60000;
 r.post('/solicitar-acceso', (req, res) => {
+  if (!solicitudesActivas()) return res.status(404).json({ error: 'La solicitud de acceso no está disponible. Contacta a Sisgen.' });
   const ip = ipDe(req);
   const ahora = Date.now();
   const previas = (solicitudesPorIp.get(ip) ?? []).filter((t) => ahora - t < VENTANA_SOLICITUDES_MS);
@@ -111,6 +112,12 @@ r.post('/logout', (req, res) => {
 });
 
 r.get('/yo', requiereSesion, (req, res) => res.json({ usuario: req.usuario }));
+
+/** El usuario terminó o saltó la introducción del portal. */
+r.post('/induccion-vista', requiereSesion, (req, res) => {
+  marcarInduccionVista(req.usuario.id);
+  res.json({ usuario: { ...req.usuario, induccionVista: true } });
+});
 
 r.post('/cambiar-clave', requiereSesion, (req, res) => {
   const { actual, nueva } = req.body ?? {};

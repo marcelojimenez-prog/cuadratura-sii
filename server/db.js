@@ -371,6 +371,12 @@ function migrar(d) {
   // Correo de cada usuario: para los avisos del portal (en los usuarios de cliente nuevos, es también su usuario)
   const colsUsu = d.prepare('PRAGMA table_info(usuarios)').all().map((c) => c.name);
   if (!colsUsu.includes('correo')) d.exec('ALTER TABLE usuarios ADD COLUMN correo TEXT COLLATE NOCASE');
+  // Cuándo vio (o saltó) la introducción del portal: sin fecha, se le muestra al entrar
+  // (los que ya usaban el portal no la ven sola: es para los usuarios nuevos; igual pueden abrirla desde su cuenta)
+  if (!colsUsu.includes('induccion_vista')) {
+    d.exec('ALTER TABLE usuarios ADD COLUMN induccion_vista TEXT');
+    d.exec('UPDATE usuarios SET induccion_vista = ultimo_ingreso WHERE ultimo_ingreso IS NOT NULL');
+  }
   const colsEmp = d.prepare('PRAGMA table_info(empresas)').all().map((c) => c.name);
   if (!colsEmp.includes('cliente_id')) d.exec('ALTER TABLE empresas ADD COLUMN cliente_id INTEGER REFERENCES clientes(id)');
   // origen: F1 (importación de tablas Sisgen) | AGENTE (llegó en línea desde la sucursal)

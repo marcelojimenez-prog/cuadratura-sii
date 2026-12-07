@@ -5,6 +5,7 @@ import { abrirDb, guardarEmpresa } from '../db.js';
 import { guardarCliente, asignarEmpresasACliente, crearUsuario, fijarClave, buscarUsuario } from '../usuarios.js';
 
 process.env.PORTAL_SIN_CORREO = '1'; // las pruebas nunca envían correos de verdad
+process.env.PORTAL_SOLICITUDES = '1'; // la solicitud de acceso está apagada en el portal, pero se sigue probando
 abrirDb(':memory:');
 const { default: apiRouter } = await import('../routes/api.js');
 
@@ -40,6 +41,15 @@ test('un usuario de cliente no puede usar el panel de administración', async ()
   const pedir = await sesion('clientea');
   assert.equal((await pedir('/api/admin/datos')).status, 403);
   assert.equal((await pedir('/api/admin/usuarios', 'POST', { usuario: 'otro', nombre: 'x', rol: 'admin' })).status, 403);
+});
+
+test('introducción: un usuario nuevo no la ha visto; al terminarla queda anotada y no vuelve a abrirse sola', async () => {
+  const pedir = await sesion('clientea');
+  assert.equal((await pedir('/api/auth/yo')).json.usuario.induccionVista, false);
+  const r = await pedir('/api/auth/induccion-vista', 'POST');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.usuario.induccionVista, true);
+  assert.equal((await pedir('/api/auth/yo')).json.usuario.induccionVista, true);
 });
 
 test('el administrador ve clientes, razones sociales y usuarios', async () => {

@@ -60,7 +60,7 @@ export default function GraficoVentas({ razones }) {
     <div className="card tarjeta mb-4">
       <div className="card-body">
         {lista.length > 1 && (
-          <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+          <div className="d-flex flex-wrap align-items-center gap-2 mb-3" data-recorrido="ventas-de">
             <label htmlFor="ventas-razon" className="small text-secondary mb-0">Ventas de</label>
             <select id="ventas-razon" className="form-select form-select-sm w-auto mw-100" value={sel}
               onChange={(e) => { setElegida(e.target.value); setSobre(null); }}>
@@ -69,7 +69,7 @@ export default function GraficoVentas({ razones }) {
             </select>
           </div>
         )}
-        <div className="row g-3 mb-3">
+        <div className="row g-3 mb-3" data-recorrido="cifras">
           <div className="col-12 col-md-4">
             <div className="etiqueta-chica">Vendido en {nombrePeriodo(actual.periodo).toLowerCase()}</div>
             <div className="fs-4 fw-semibold cifra">{pesos(actual.monto)}</div>
@@ -92,7 +92,7 @@ export default function GraficoVentas({ razones }) {
           </div>
         </div>
 
-        <div className="grafico-ventas" role="img"
+        <div className="grafico-ventas" data-recorrido="grafico" role="img"
           aria-label={`Ventas de los últimos 12 meses. ${ventas.map((v) => `${nombrePeriodo(v.periodo)}: ${pesos(v.monto)}`).join('; ')}`}>
           <div className="eje">
             {marcas.slice().reverse().map((m) => <span key={m}>{corto(m)}</span>)}

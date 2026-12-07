@@ -15,7 +15,9 @@ import Icono from './Iconos.jsx';
 import MenuUsuario from './MenuUsuario.jsx';
 import InicioAdmin from './InicioAdmin.jsx';
 import CederDocumentos from './CederDocumentos.jsx';
-import { api, formatoRut } from '../util.js';
+import { Bienvenida, Recorrido, PASOS } from './Induccion.jsx';
+import Ayuda from './Ayuda.jsx';
+import { api, formatoRut, SOLICITAR_ACCESO } from '../util.js';
 import { MARCA } from '../marca.js';
 
 /**
@@ -35,7 +37,7 @@ function TarjetaPlazoIva({ hoy = new Date() }) {
   if (dia > 20) {
     const proximo = MESES_LARGOS[(hoy.getMonth() + 1) % 12];
     return (
-      <div className="tarjeta-plazo listo">
+      <div className="tarjeta-plazo listo" data-recorrido="plazo">
         <div className="titulo">IVA de {mesAnterior}</div>
         <div className="cifra-plazo">Declarado ✓</div>
         <div className="pie">próximo plazo: 20 de {proximo}</div>
@@ -44,7 +46,7 @@ function TarjetaPlazoIva({ hoy = new Date() }) {
   }
   const faltan = 20 - dia;
   return (
-    <div className={`tarjeta-plazo ${faltan <= 3 ? 'urgente' : ''}`}>
+    <div className={`tarjeta-plazo ${faltan <= 3 ? 'urgente' : ''}`} data-recorrido="plazo">
       <div className="titulo">Plazo del IVA de {mesAnterior}</div>
       <div className="cifra-plazo">{faltan === 0 ? 'Hoy' : `${faltan} ${faltan === 1 ? 'día' : 'días'}`}</div>
       <div className="pie">{faltan === 0 ? 'vence hoy, 20' : `hasta el 20 de ${mesActual}`}</div>
@@ -84,6 +86,17 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [pestanaAdmin, setPestanaAdmin] = useState(null);
   const [rutBuscar, setRutBuscar] = useState('');
+  const [rutCeder, setRutCeder] = useState(''); // razón social ya elegida en Ceder (la usa el recorrido)
+  // Introducción para usuarios nuevos: se abre sola la primera vez (solo clientes); después, desde Ayuda
+  const [induccion, setInduccion] = useState(!esAdmin && !usuario.induccionVista ? 'bienvenida' : null); // bienvenida | recorrido
+  // Tramo del recorrido (todo, o una pantalla elegida en Ayuda) y a qué pantalla se vuelve al terminar
+  const [tramo, setTramo] = useState({ desde: 0, hasta: PASOS.length - 1, volver: 'inicio' });
+  const verRecorrido = (desde, hasta, volver) => { setTramo({ desde, hasta, volver }); setInduccion('recorrido'); };
+  const terminarInduccion = () => {
+    setInduccion(null);
+    setMenuAbierto(false);
+    if (!usuario.induccionVista) api('/api/auth/induccion-vista', { metodo: 'POST' }).then((r) => alActualizarUsuario(r.usuario)).catch(() => {});
+  };
 
   const cargarEmpresas = () => api('/api/empresas').then((lista) => {
     setEmpresas(lista);
@@ -148,6 +161,19 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     setRut(nuevoRut);
     setPeriodo(nuevoPeriodo && emp?.periodos.includes(nuevoPeriodo) ? nuevoPeriodo : periodoInicial(emp));
   };
+  // El recorrido de la introducción abre cada pantalla: 'menu' (el menú de la izquierda, en celular escondido),
+  // una sección ('inicio', 'revisar', 'ceder') o 'razon:<pestaña>' (la razón social abierta, o la primera con ventas)
+  const navegarRecorrido = (destino) => {
+    if (destino === 'menu') { setMenuAbierto(true); return; }
+    const emp = empresas?.find((e) => e.periodos?.length && e.ultimoPeriodoSisgen) ?? empresas?.find((e) => e.periodos?.length);
+    // 'ceder:tabla' = Ceder documentos con una razón social ya elegida (para mostrar sus facturas)
+    if (destino.startsWith('ceder')) { setRutCeder(destino === 'ceder:tabla' ? emp?.rut ?? '' : ''); ir('ceder'); return; }
+    if (!destino.startsWith('razon:')) { ir(destino); return; }
+    setMenuAbierto(false);
+    const v = destino.slice(6);
+    if (seccion === seccionEmpresas && rut) { setVista(v); return; }
+    if (emp) abrir(emp.rut, null, v);
+  };
   const irAAdmin = (pestana) => ir('usuarios', { pestana });
   const irADocumentos = (filtro) => { setFiltroInicial({ ...filtro, _t: Date.now() }); setVista('documentos'); };
   const irABuscar = (filtro) => { setFiltroBuscar({ ...filtro, _t: Date.now() }); setVista('buscar'); };
@@ -187,13 +213,14 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
     ...(esAdmin ? [] : [['revisar', 'Qué revisar']]), // el equipo Sisgen lo tiene en su menú de cuenta
     ['buscar', 'Buscar documento'],
     ['ceder', 'Ceder documentos'],
+    ['ayuda', 'Ayuda'],
   ];
   // Menú de la cuenta (al fondo del menú de la izquierda, en el nombre del usuario). Los clientes solo tienen Salir
   const opcionesCuenta = esAdmin
     ? [['revisar', 'Qué revisar'], ['clientes', 'Clientes'], ['usuarios', 'Usuarios y accesos'], ['agentes', 'Agentes instalados'], ['clave', 'Cambiar contraseña']]
     : [];
   const BotonMenu = ([id, texto, icono = id]) => (
-    <button key={id} type="button" className={`menu-item ${seccion === id ? 'activo' : ''}`} aria-current={seccion === id ? 'page' : undefined}
+    <button key={id} type="button" data-recorrido={id} className={`menu-item ${seccion === id ? 'activo' : ''}`} aria-current={seccion === id ? 'page' : undefined}
       onClick={() => ir(id)}>
       <Icono nombre={icono} />{texto}
     </button>
@@ -217,7 +244,9 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
 
   // ---------- Contenido ----------
   let contenido;
-  if (seccion === 'clave') {
+  if (seccion === 'ayuda') {
+    contenido = <Ayuda verBienvenida={() => setInduccion('bienvenida')} verRecorrido={(desde, hasta) => verRecorrido(desde, hasta, 'ayuda')} />;
+  } else if (seccion === 'clave') {
     contenido = <CambiarClave usuario={usuario} alCancelar={() => ir('inicio')} alCambiar={(u) => { alActualizarUsuario(u); ir('inicio'); }} />;
   } else if (seccion === 'inicio' && esAdmin) {
     // Inicio del equipo Sisgen: saludo, indicadores y accesos directos; abajo, la descarga del agente
@@ -236,7 +265,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
       </>
     );
   } else if (seccion === 'usuarios' && esAdmin) {
-    contenido = <Admin key={`u-${pestanaAdmin}`} usuarioActual={usuario} titulo="Usuarios y accesos" pestanas={['solicitudes', 'usuarios', 'clientes', 'empresas', 'ingresos']} pestanaInicial={pestanaAdmin ?? 'usuarios'} />;
+    contenido = <Admin key={`u-${pestanaAdmin}`} usuarioActual={usuario} titulo="Usuarios y accesos" pestanas={[...(SOLICITAR_ACCESO ? ['solicitudes'] : []), 'usuarios', 'clientes', 'empresas', 'ingresos']} pestanaInicial={pestanaAdmin ?? 'usuarios'} />;
   } else if (seccion === 'agentes' && esAdmin) {
     contenido = <Agentes abrirCliente={(cid) => ir('clientes', { clienteId: cid })} />;
   } else if (!empresas) {
@@ -246,7 +275,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   } else if (seccion === 'revisar') {
     contenido = <QueRevisar usuario={usuario} abrir={(r, p) => abrir(r, p, 'alertas')} />;
   } else if (seccion === 'ceder') {
-    contenido = <CederDocumentos empresas={empresas} />;
+    contenido = <CederDocumentos key={rutCeder} empresas={empresas} rutInicial={rutCeder} />;
   } else if (seccion === 'buscar') {
     const rb = rutBuscar || (empresas.length === 1 ? empresas[0].rut : '');
     contenido = (
@@ -283,7 +312,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
               RUT {formatoRut(empresa?.rut)} · {empresa?.sucursales.length} {empresa?.sucursales.length === 1 ? 'sucursal' : 'sucursales'}
             </div>
           </div>
-          <div className="d-flex gap-2 flex-wrap">
+          <div className="d-flex gap-2 flex-wrap" data-recorrido="mes">
             {empresa?.sucursales.length > 1 && vista !== 'buscar' && (
               <select className="form-select form-select-sm w-auto selector-sucursal" aria-label="Sucursal" value={sucursal}
                 onChange={(e) => setSucursal(e.target.value)}>
@@ -294,7 +323,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
             {vista !== 'buscar' && <SelectorMes valor={periodo} periodos={empresa?.periodos} alCambiar={setPeriodo} />}
           </div>
         </div>
-        <div className="pestanas-empresa mb-3" role="tablist">
+        <div className="pestanas-empresa mb-3" role="tablist" data-recorrido="pestanas">
           {[
             ['resumen', 'Resumen'],
             ['alertas', <>Qué revisar{nAlertas > 0 && <span className="contador-pestana">{nAlertas}</span>}</>],
@@ -345,14 +374,14 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
           <img src={MARCA.logo} alt="" className="logo-menu" />
           <span className="texto-marca">{MARCA.portal}<small>{MARCA.modulo}</small></span>
         </button>
-        <nav className="menu-grupo">{opciones.map(BotonMenu)}</nav>
+        <nav className="menu-grupo" data-recorrido="menu">{opciones.map(BotonMenu)}</nav>
         <TarjetaPlazoIva />
-        <a className="tarjeta-sii" href="https://www.sii.cl" target="_blank" rel="noopener noreferrer" title="Abrir el sitio del SII en una pestaña nueva">
+        <a className="tarjeta-sii" data-recorrido="sii" href="https://www.sii.cl" target="_blank" rel="noopener noreferrer" title="Abrir el sitio del SII en una pestaña nueva">
           <img src="/logo-sii.jpg" alt="SII · Servicio de Impuestos Internos" />
           <span>Ir al sitio del SII ↗</span>
         </a>
         {/* Al fondo: la cuenta (el menú se abre hacia arriba). El cliente solo tiene Salir: su contraseña la cambia el equipo Sisgen */}
-        <div className="menu-pie">{cuenta}</div>
+        <div className="menu-pie" data-recorrido="cuenta">{cuenta}</div>
       </aside>
       {menuAbierto && <div className="velo-menu" onClick={() => setMenuAbierto(false)} aria-hidden="true" />}
 
@@ -372,6 +401,16 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
         </nav>
         {contenido}
       </main>
+      {induccion === 'bienvenida' && (
+        <Bienvenida nombre={usuario.nombre} alTerminar={(conRecorrido) => {
+          if (!conRecorrido) return terminarInduccion();
+          verRecorrido(0, PASOS.length - 1, seccion === 'ayuda' ? 'ayuda' : 'inicio');
+        }} />
+      )}
+      {induccion === 'recorrido' && (
+        <Recorrido key={`${tramo.desde}-${tramo.hasta}`} navegar={navegarRecorrido} desde={tramo.desde} hasta={tramo.hasta}
+          alTerminar={() => { terminarInduccion(); setRutCeder(''); ir(tramo.volver); }} />
+      )}
     </div>
   );
 }

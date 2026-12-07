@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../util.js';
+import { api, SOLICITAR_ACCESO } from '../util.js';
 import { MARCA } from '../marca.js';
 
 export default function Login({ alIngresar, mensaje }) {
@@ -74,10 +74,12 @@ export default function Login({ alIngresar, mensaje }) {
           <button type="submit" className="btn btn-primary btn-lg w-100 boton-marca" disabled={enviando || !usuario || !clave}>
             {enviando ? 'Ingresando…' : 'Ingresar'}
           </button>
-          <div className="text-center mt-4">
-            <span className="text-secondary">¿No tienes cuenta?</span>{' '}
-            <button type="button" className="btn btn-link p-0 align-baseline fw-semibold" onClick={() => setSolicitar(true)}>Solicita acceso</button>
-          </div>
+          {SOLICITAR_ACCESO && (
+            <div className="text-center mt-4">
+              <span className="text-secondary">¿No tienes cuenta?</span>{' '}
+              <button type="button" className="btn btn-link p-0 align-baseline fw-semibold" onClick={() => setSolicitar(true)}>Solicita acceso</button>
+            </div>
+          )}
           <p className="text-secondary small mt-3 mb-0">
             ¿Olvidaste tu contraseña? Contacta a soporte Sisgen (mesa central +56 2 2267 0274) para que te la restablezcan.
           </p>

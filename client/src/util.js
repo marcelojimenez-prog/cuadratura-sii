@@ -80,6 +80,8 @@ export const ESTADO_CLIENTE = {
   ok: { texto: 'Todo cuadra', color: 'success' },
 };
 export const GRAVEDAD = { urgente: 0, revisar: 1, sinVerificar: 2, sinSii: 3, sinDatos: 4, ok: 5 };
+/** Solicitud de acceso desde la pantalla de ingreso (y su pestaña Solicitudes): apagada por ahora (ver server/solicitudes.js). */
+export const SOLICITAR_ACCESO = false;
 export const numeroRut = (rut) => Number(String(rut ?? '').split('-')[0].replace(/\D/g, '')) || 0;
 export const formatoRut = (rut) => {
   if (!rut) return '—';

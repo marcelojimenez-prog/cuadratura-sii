@@ -239,7 +239,13 @@ export function usuarioPublico(u) {
   return {
     id: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol,
     clienteId: u.cliente_id, cliente: cliente?.nombre ?? null, debeCambiarClave: !!u.debe_cambiar_clave,
+    induccionVista: !!u.induccion_vista,
   };
+}
+
+/** Anota que el usuario ya vio (o saltó) la introducción del portal: no se le vuelve a abrir sola. */
+export function marcarInduccionVista(usuarioId) {
+  getDb().prepare("UPDATE usuarios SET induccion_vista = COALESCE(induccion_vista, datetime('now','localtime')) WHERE id = ?").run(usuarioId);
 }
 
 // ---------- Permisos ----------

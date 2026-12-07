@@ -46,7 +46,7 @@ export default function BuscarDocumentos({ rut, sucursales = [], filtroInicial =
 
   return (
     <>
-      <form className="card tarjeta mb-3" onSubmit={buscar}>
+      <form className="card tarjeta mb-3" data-recorrido="buscar-form" onSubmit={buscar}>
         <div className="card-body row g-2 align-items-end">
           <div className="col-6 col-md-3 col-xl-2">
             <label className="form-label small mb-1" htmlFor="b-tipo">Tipo</label>

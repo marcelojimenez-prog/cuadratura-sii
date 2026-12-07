@@ -61,8 +61,8 @@ export default function Resumen({ informativo = false, datos, irAAlertas, irADoc
             </tr>
           </thead>
           <tbody>
-            {filas.map((t) => (
-              <tr key={t.tipo}>
+            {filas.map((t, i) => (
+              <tr key={t.tipo} data-recorrido={i === 0 ? 'resumen-fila' : undefined}>
                 <td>
                   <button type="button" className="btn btn-link p-0 text-start" onClick={() => irADocumentos({ tipo: String(t.tipo) })}>
                     {NOMBRE[t.tipo] ?? `Tipo ${t.tipo}`} ({t.tipo})

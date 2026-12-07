@@ -163,7 +163,7 @@ export default function Alertas({ alertas, irADocumentos, irABuscar, rut, inform
             ? (informativo ? `${numero(visibles.length)} ${visibles.length === 1 ? 'aviso informativo' : 'avisos informativos'}` : `${numero(visibles.length)} por revisar`)
             : `${numero(visibles.length)} ${visibles.length === 1 ? 'alerta' : 'alertas'}`}
         </span>
-        <select className="form-select form-select-sm w-auto" value={nivel} onChange={(e) => setNivel(e.target.value)} aria-label="Nivel">
+        <select className="form-select form-select-sm w-auto" data-recorrido="alertas-filtro" value={nivel} onChange={(e) => setNivel(e.target.value)} aria-label="Nivel">
           <option value="documentos">Principales</option>
           <option value="">Todas las alertas</option>
           {Object.entries(NIVELES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -176,7 +176,7 @@ export default function Alertas({ alertas, irADocumentos, irABuscar, rut, inform
         )}
       </div>
       {visibles.length === 0 && (
-        <div className="card-body text-success">Nada importante por revisar en este mes.</div>
+        <div className="card-body text-success" data-recorrido="alertas-vacio">Nada importante por revisar en este mes.</div>
       )}
       {visibles.length > 0 && <div className="table-responsive">
         <table className="table table-hover table-sm mb-0 align-middle tabla-docs tabla-revisar">
@@ -188,7 +188,7 @@ export default function Alertas({ alertas, irADocumentos, irABuscar, rut, inform
           </thead>
           <tbody>
             {visibles.map((a, i) => (
-              <tr key={i}>
+              <tr key={i} data-recorrido={i === 0 ? 'alertas-fila' : undefined}>
                 <td className="small">{a.tipoNombre ?? SIGLA[a.tipoSii]}</td>
                 <td className="tabla-num col-folio text-nowrap">{folioAlerta(a)}</td>
                 <td className="small">{a.sucursal ?? <span className="text-secondary">—</span>}</td>

@@ -16,6 +16,7 @@ const RUTAS = {
   ok: <><circle cx="12" cy="12" r="9" /><path d="M8 12l3 3 5-6" /></>,
   aviso: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6" /><path d="M12 16.5h.01" /></>,
   reloj: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  ayuda: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2" /><path d="M12 17h.01" /></>,
 };
 
 export default function Icono({ nombre }) {

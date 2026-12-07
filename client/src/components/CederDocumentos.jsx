@@ -17,8 +17,8 @@ const enDias = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0,
  * Ceder documentos (factoring): lista las facturas de la razón social con su estado y, en las que se pueden
  * ceder, un botón que abre el formulario de cesión (como la pantalla "Cesión" de Sisgen).
  */
-export default function CederDocumentos({ empresas }) {
-  const [rut, setRut] = useState(empresas.length === 1 ? empresas[0].rut : '');
+export default function CederDocumentos({ empresas, rutInicial = '' }) {
+  const [rut, setRut] = useState(empresas.length === 1 ? empresas[0].rut : rutInicial);
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState(null);
   const [folio, setFolio] = useState('');
@@ -40,13 +40,13 @@ export default function CederDocumentos({ empresas }) {
   return (
     <>
       <h1 className="h4 mb-1">Ceder documentos</h1>
-      <p className="text-secondary small mb-3" style={{ maxWidth: '46rem' }}>
+      <p className="text-secondary small mb-3" data-recorrido="ceder-intro" style={{ maxWidth: '46rem' }}>
         Cede tus facturas a un factoring. Solo se pueden ceder las facturas que el SII tiene aceptadas.
         La cesión se firma con el certificado digital de tu empresa y se envía al SII; una vez aceptada, no se puede deshacer.
       </p>
 
       {empresas.length > 1 && (
-        <div className="mb-3" style={{ maxWidth: '32rem' }}>
+        <div className="mb-3" style={{ maxWidth: '32rem' }} data-recorrido="ceder-razon">
           <label className="form-label small mb-1" htmlFor="ceder-rut">Razón social</label>
           <select id="ceder-rut" className="form-select" value={rut} onChange={(e) => setRut(e.target.value)}>
             <option value="">Elige la razón social…</option>
@@ -82,8 +82,8 @@ export default function CederDocumentos({ empresas }) {
                       <tr><th>Documento</th><th>Fecha</th><th>Cliente</th><th className="text-end">Total</th><th>Estado</th><th /></tr>
                     </thead>
                     <tbody>
-                      {datos.facturas.map((f) => (
-                        <tr key={`${f.tipoSii}-${f.folio}`}>
+                      {datos.facturas.map((f, i) => (
+                        <tr key={`${f.tipoSii}-${f.folio}`} data-recorrido={i === 0 ? 'ceder-fila' : undefined}>
                           <td className="text-nowrap fw-semibold">{SIGLA[f.tipoSii]} N° {f.folio.toLocaleString('es-CL')}
                             {f.sucursal && <div className="small text-secondary fw-normal">{f.sucursal}</div>}</td>
                           <td className="text-nowrap">{fecha(f.fecha)}</td>

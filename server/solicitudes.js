@@ -5,6 +5,12 @@ import { getDb, transaccion } from './db.js';
 import { esCorreo, crearUsuario, correoEnUso } from './usuarios.js';
 import { enviarCorreo, plantilla, configCorreo } from './correo.js';
 
+/**
+ * Por ahora la solicitud de acceso está apagada (los usuarios los crea el equipo Sisgen en "Usuarios y accesos").
+ * Para volver a usarla: PORTAL_SOLICITUDES=1, y SOLICITAR_ACCESO = true en client/src/util.js.
+ */
+export const solicitudesActivas = () => process.env.PORTAL_SOLICITUDES === '1';
+
 /** RUT "76.530.879-8" -> "76530879-8"; null si el dígito verificador no corresponde. */
 export function rutValido(rut) {
   const limpio = String(rut ?? '').replace(/[^0-9kK]/g, '').toUpperCase();
