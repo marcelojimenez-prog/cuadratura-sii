@@ -13,7 +13,7 @@ import { rangosCaf, blancosSinRespaldo, guardarRespaldos } from '../db.js';
 import { armarRespaldo, armarDesdeDt } from '../lib/sisgen/respaldo.js';
 import { consultarAhora } from '../programador.js';
 import { registrarCorreccion, registrarReenvio, mesesUrgentes, mesRecibido } from '../correcciones.js';
-import { actualizacionPara, archivoActualizacion, versionPublicada } from '../actualizaciones.js';
+import { actualizacionPara, archivoActualizacion, publicaciones } from '../actualizaciones.js';
 
 const r = Router();
 const archivoPedidoCarpeta = (id) => path.join(RAIZ, 'data', 'agentes', `carpeta-${id}.json`);
@@ -68,9 +68,9 @@ r.post('/hola', conErrores((req, res) => {
 
 /** Descarga de la versión nueva del agente (solo si le corresponde a este agente). */
 r.post('/actualizacion', (req, res) => {
-  const m = versionPublicada();
-  const ofrecida = actualizacionPara(req.agente.id, /SisgenAgente\/([\d.]+)/.exec(req.get('user-agent') ?? '')?.[1], m);
-  const ruta = archivoActualizacion(m);
+  const lista = publicaciones();
+  const ofrecida = actualizacionPara(req.agente.id, /SisgenAgente\/([\d.]+)/.exec(req.get('user-agent') ?? '')?.[1], lista);
+  const ruta = ofrecida && archivoActualizacion(lista.find((p) => p.version === ofrecida.version && p.sha256 === ofrecida.sha256));
   if (!ofrecida || !ruta || ofrecida.version !== req.body?.version) return res.status(404).json({ error: 'No hay actualización para este agente' });
   res.type('application/octet-stream').sendFile(ruta);
 });
