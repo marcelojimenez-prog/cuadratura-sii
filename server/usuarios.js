@@ -39,16 +39,27 @@ export function listarClientes() {
 }
 
 // ---------- Usuarios ----------
-export function crearUsuario({ usuario, nombre, clave, rol, clienteId = null }) {
-  if (!/^[a-zA-Z0-9._-]{3,40}$/.test(usuario)) throw new Error('Usuario: 3 a 40 caracteres (letras, números, punto, guion)');
+/** Correo válido (simple): algo@dominio.tld, hasta 120 caracteres. */
+export const esCorreo = (c) => typeof c === 'string' && c.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c);
+const usuarioValido = (u) => /^[a-zA-Z0-9._-]{3,40}$/.test(u) || esCorreo(u);
+
+export function crearUsuario({ usuario, nombre, clave, rol, clienteId = null, correo = null }) {
+  if (!usuarioValido(usuario)) throw new Error('Usuario: un correo, o 3 a 40 caracteres (letras, números, punto, guion)');
+  if (correo != null && !esCorreo(correo)) throw new Error('Correo no válido');
   getDb()
-    .prepare(`INSERT INTO usuarios (usuario, nombre, clave_hash, rol, cliente_id, debe_cambiar_clave) VALUES (?,?,?,?,?,1)`)
-    .run(usuario, nombre, hashClave(clave), rol, rol === 'admin' ? null : clienteId);
+    .prepare(`INSERT INTO usuarios (usuario, nombre, clave_hash, rol, cliente_id, debe_cambiar_clave, correo) VALUES (?,?,?,?,?,1,?)`)
+    .run(usuario, nombre, hashClave(clave), rol, rol === 'admin' ? null : clienteId, correo);
   return buscarUsuario(usuario);
 }
 
+/** Usuario por su nombre de usuario o por su correo (se puede ingresar con cualquiera de los dos). */
 export function buscarUsuario(usuario) {
-  return getDb().prepare('SELECT * FROM usuarios WHERE usuario = ?').get(usuario) ?? null;
+  return getDb().prepare('SELECT * FROM usuarios WHERE usuario = ? OR correo = ? ORDER BY usuario = ? DESC LIMIT 1').get(usuario, usuario, usuario) ?? null;
+}
+
+/** Otro usuario que ya usa ese correo (como correo o como nombre de usuario), o null. */
+export function correoEnUso(correo, exceptoId = 0) {
+  return getDb().prepare('SELECT id FROM usuarios WHERE (correo = ? OR usuario = ?) AND id <> ?').get(correo, correo, exceptoId) ?? null;
 }
 
 export function listarUsuarios() {
@@ -90,7 +101,7 @@ export function listarEmpresasAdmin() {
 
 export function listarUsuariosAdmin() {
   return getDb()
-    .prepare(`SELECT u.id, u.usuario, u.nombre, u.rol, u.cliente_id, c.nombre AS cliente, u.activo,
+    .prepare(`SELECT u.id, u.usuario, u.correo, u.nombre, u.rol, u.cliente_id, c.nombre AS cliente, u.activo,
                      u.debe_cambiar_clave, u.bloqueado_hasta, u.creado_en, u.ultimo_ingreso
                 FROM usuarios u LEFT JOIN clientes c ON c.id = u.cliente_id ORDER BY u.rol, c.nombre, u.usuario`)
     .all()
@@ -101,9 +112,10 @@ export function adminsActivos() {
   return getDb().prepare("SELECT COUNT(*) AS n FROM usuarios WHERE rol = 'admin' AND activo = 1").get().n;
 }
 
-export function actualizarUsuario(id, { nombre, clienteId }) {
+export function actualizarUsuario(id, { nombre, clienteId, correo }) {
   return transaccion((d) => {
     if (nombre != null) d.prepare('UPDATE usuarios SET nombre = ? WHERE id = ?').run(String(nombre).trim(), id);
+    if (correo !== undefined) d.prepare('UPDATE usuarios SET correo = ? WHERE id = ?').run(correo || null, id);
     if (clienteId != null) {
       d.prepare("UPDATE usuarios SET cliente_id = ? WHERE id = ? AND rol = 'cliente'").run(clienteId, id);
       d.prepare('DELETE FROM sesiones WHERE usuario_id = ?').run(id); // cambia lo que puede ver
@@ -227,7 +239,13 @@ export function usuarioPublico(u) {
   return {
     id: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol,
     clienteId: u.cliente_id, cliente: cliente?.nombre ?? null, debeCambiarClave: !!u.debe_cambiar_clave,
+    induccionVista: !!u.induccion_vista,
   };
+}
+
+/** Anota que el usuario ya vio (o saltó) la introducción del portal: no se le vuelve a abrir sola. */
+export function marcarInduccionVista(usuarioId) {
+  getDb().prepare("UPDATE usuarios SET induccion_vista = COALESCE(induccion_vista, datetime('now','localtime')) WHERE id = ?").run(usuarioId);
 }
 
 // ---------- Permisos ----------

@@ -12,7 +12,7 @@ import { mesesACuadrar } from '../lib/sii/vigenciaCaf.js';
 import { rangosCaf, blancosSinRespaldo, guardarRespaldos } from '../db.js';
 import { armarRespaldo, armarDesdeDt } from '../lib/sisgen/respaldo.js';
 import { consultarAhora } from '../programador.js';
-import { registrarCorreccion, mesesUrgentes, mesRecibido } from '../correcciones.js';
+import { registrarCorreccion, registrarReenvio, mesesUrgentes, mesRecibido } from '../correcciones.js';
 import { actualizacionPara, archivoActualizacion, versionPublicada } from '../actualizaciones.js';
 
 const r = Router();
@@ -103,7 +103,13 @@ r.post('/trazas', (req, res) => {
   const trazas = req.body?.trazas;
   if (!Array.isArray(trazas) || trazas.length > MAX_TRAZAS) return res.status(400).json({ error: `Envía entre 0 y ${MAX_TRAZAS} trazas` });
   registrarContacto(req.agente.id, { ip: req.ip });
-  res.json({ ok: true, ...guardarTrazas(req.agente, trazas) });
+  const { reenviados, ...r } = guardarTrazas(req.agente, trazas);
+  if (reenviados.length) {
+    const periodos = [...new Set(reenviados.map((x) => x.periodo))];
+    console.log(`[agente] ${req.agente.sucursal}: ${reenviados.length} documento(s) republicado(s) en Sisgen; se consulta al SII ${periodos.join(', ')}`);
+    registrarReenvio(req.agente.rut, periodos);
+  }
+  res.json({ ok: true, ...r });
 });
 
 /** XML de documentos emitidos (gzip + base64). */

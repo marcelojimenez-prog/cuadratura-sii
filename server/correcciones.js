@@ -35,6 +35,16 @@ export function registrarCorreccion(agente, periodos) {
   }
 }
 
+export const ESPERA_TRAS_REENVIO_MS = 30 * 1000;
+
+/**
+ * Documentos republicados en Sisgen (su traza trae un Track ID nuevo): sus ventas ya están en el portal, así
+ * que se consulta al SII ese mes en seguida (con las revisiones extra por si el SII aún lo está procesando).
+ */
+export function registrarReenvio(rut, periodos) {
+  for (const p of new Set(periodos)) programar(rut, p, ESPERA_TRAS_REENVIO_MS);
+}
+
 /** Meses que el agente debe reenviar ya (van en la respuesta de /hola). */
 export function mesesUrgentes(agenteId) {
   return [...(urgentes.get(agenteId) ?? [])];

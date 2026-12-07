@@ -311,6 +311,72 @@ function migrar(d) {
   if (!cols.includes('sin_xml')) d.exec('ALTER TABLE docs_sisgen ADD COLUMN sin_xml INTEGER NOT NULL DEFAULT 0');
   const colsSuc = d.prepare('PRAGMA table_info(sucursales)').all().map((c) => c.name);
   if (!colsSuc.includes('ruta_procesos')) d.exec('ALTER TABLE sucursales ADD COLUMN ruta_procesos TEXT');
+  // Solicitudes de acceso hechas desde la pantalla de ingreso (las aprueba el equipo Sisgen)
+  d.exec(`CREATE TABLE IF NOT EXISTS solicitudes_acceso (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre       TEXT NOT NULL,
+    correo       TEXT NOT NULL COLLATE NOCASE,
+    rut_empresa  TEXT NOT NULL,
+    telefono     TEXT,
+    estado       TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'aprobada', 'rechazada')),
+    ip           TEXT,
+    creado_en    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    resuelto_en  TEXT,
+    resuelto_por INTEGER REFERENCES usuarios(id),
+    usuario_id   INTEGER REFERENCES usuarios(id) ON DELETE SET NULL
+  )`);
+  // Cesión de facturas (factoring): la pide el cliente en el portal y el agente la firma y envía al SII
+  d.exec(`CREATE TABLE IF NOT EXISTS cesionarios (
+    rut_empresa   TEXT NOT NULL,              -- quien cede (la razón social del portal)
+    rut           TEXT NOT NULL,              -- el factoring
+    razon_social  TEXT NOT NULL,
+    direccion     TEXT NOT NULL,
+    correo        TEXT NOT NULL,
+    usado_en      TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (rut_empresa, rut)
+  )`);
+  d.exec(`CREATE TABLE IF NOT EXISTS cesiones (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    rut_emisor          TEXT NOT NULL,
+    tipo_sii            INTEGER NOT NULL,
+    folio               INTEGER NOT NULL,
+    monto               REAL NOT NULL,
+    vencimiento         TEXT NOT NULL,
+    cesionario_rut      TEXT NOT NULL,
+    cesionario_razon    TEXT NOT NULL,
+    cesionario_direccion TEXT NOT NULL,
+    cesionario_correo   TEXT NOT NULL,
+    correo_cedente      TEXT NOT NULL,
+    correo_deudor       TEXT,
+    otras_condiciones   TEXT,
+    estado              TEXT NOT NULL DEFAULT 'por_enviar', -- por_enviar | enviada | aceptada | rechazada
+    track_id            TEXT,
+    resultado           TEXT,
+    usuario_id          INTEGER,
+    creado_en           TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    enviado_en          TEXT,
+    resuelto_en         TEXT
+  )`);
+  d.exec('CREATE INDEX IF NOT EXISTS ix_cesiones_doc ON cesiones (rut_emisor, tipo_sii, folio);');
+  // Registro de correos enviados (o que no se pudieron enviar): sin el cuerpo, que puede llevar una clave
+  d.exec(`CREATE TABLE IF NOT EXISTS correos (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    para      TEXT NOT NULL,
+    asunto    TEXT NOT NULL,
+    tipo      TEXT,
+    estado    TEXT NOT NULL,
+    detalle   TEXT,
+    creado_en TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`);
+  // Correo de cada usuario: para los avisos del portal (en los usuarios de cliente nuevos, es también su usuario)
+  const colsUsu = d.prepare('PRAGMA table_info(usuarios)').all().map((c) => c.name);
+  if (!colsUsu.includes('correo')) d.exec('ALTER TABLE usuarios ADD COLUMN correo TEXT COLLATE NOCASE');
+  // Cuándo vio (o saltó) la introducción del portal: sin fecha, se le muestra al entrar
+  // (los que ya usaban el portal no la ven sola: es para los usuarios nuevos; igual pueden abrirla desde su cuenta)
+  if (!colsUsu.includes('induccion_vista')) {
+    d.exec('ALTER TABLE usuarios ADD COLUMN induccion_vista TEXT');
+    d.exec('UPDATE usuarios SET induccion_vista = ultimo_ingreso WHERE ultimo_ingreso IS NOT NULL');
+  }
   const colsEmp = d.prepare('PRAGMA table_info(empresas)').all().map((c) => c.name);
   if (!colsEmp.includes('cliente_id')) d.exec('ALTER TABLE empresas ADD COLUMN cliente_id INTEGER REFERENCES clientes(id)');
   // origen: F1 (importación de tablas Sisgen) | AGENTE (llegó en línea desde la sucursal)
@@ -333,6 +399,11 @@ function migrar(d) {
   // un agente que lee una carpeta de Sisgen equivocada, p. ej. un respaldo antiguo)
   if (!colsAg.includes('certificado')) d.exec('ALTER TABLE agentes ADD COLUMN certificado TEXT');
   if (!colsAg.includes('ventas_mes')) d.exec('ALTER TABLE agentes ADD COLUMN ventas_mes TEXT');
+  // Último nombre de la sucursal en empres.dbf (EMPNOM): si cambia en Sisgen, se renombra la sucursal del portal
+  if (!colsAg.includes('nombre_sistema')) d.exec('ALTER TABLE agentes ADD COLUMN nombre_sistema TEXT');
+  // Cuándo se republicó un documento en Sisgen (Track ID nuevo): se verifica al SII en seguida, uno por uno
+  const colsEnv = d.prepare('PRAGMA table_info(envios_sii)').all().map((c) => c.name);
+  if (!colsEnv.includes('reenviado_en')) d.exec('ALTER TABLE envios_sii ADD COLUMN reenviado_en TEXT');
   // Fecha de autorización del CAF (<FA>): facturas y notas vencen a los 180 días
   const colsCaf = d.prepare('PRAGMA table_info(caf_rangos)').all().map((c) => c.name);
   if (!colsCaf.includes('fecha_autorizacion')) d.exec('ALTER TABLE caf_rangos ADD COLUMN fecha_autorizacion TEXT');
@@ -558,10 +629,24 @@ export function guardarSincronizacionRcv(rut, periodo, resumen, detalle) {
 export function boletasSospechosas(rut, periodo) {
   return getDb()
     .prepare(
-      `SELECT tipo_sii, folio, fecha, total, rut_receptor FROM docs_sisgen
-        WHERE rut_emisor = ? AND periodo = ? AND tipo_sii IN (39, 41) AND (sin_xml = 1 OR en_blanco = 1)`
+      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor, d.sin_xml, s.nombre AS sucursal FROM docs_sisgen d
+         JOIN sucursales s ON s.id = d.sucursal_id
+        WHERE d.rut_emisor = ? AND d.periodo = ? AND d.tipo_sii IN (39, 41) AND (d.sin_xml = 1 OR d.en_blanco = 1)`
     )
     .all(rut, periodo);
+}
+
+/** Boletas del mes republicadas en Sisgen hace poco (Track ID nuevo): se verifican una por una al SII. */
+export function boletasReenviadas(rut, periodo, horas = 48) {
+  return getDb()
+    .prepare(
+      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor, d.sin_xml, s.nombre AS sucursal FROM envios_sii e
+         JOIN docs_sisgen d ON d.rut_emisor = e.rut_emisor AND d.tipo_sii = e.tipo_sii AND d.folio = e.folio AND d.periodo = ?
+         JOIN sucursales s ON s.id = d.sucursal_id
+        WHERE e.rut_emisor = ? AND e.fecha LIKE ? || '%' AND e.tipo_sii IN (39, 41)
+          AND e.reenviado_en >= datetime('now', ?)`
+    )
+    .all(periodo, rut, periodo, `-${horas} hours`);
 }
 
 /** Sucursales de una razón social con la última vez que se leyeron sus datos de Sisgen. */
@@ -672,6 +757,14 @@ export function xmlOtrosMeses(rut, periodo) {
     .prepare('SELECT tipo_sii, folio, fecha FROM xml_otros_meses WHERE rut_empresa = ? AND periodo = ?')
     .all(rut, periodo);
   return new Map(filas.map((f) => [`${f.tipo_sii}-${f.folio}`, f.fecha]));
+}
+
+/** Los mismos XML de meses vecinos, con su sucursal: Set 'sucursal_id|tipo-folio'. */
+export function xmlOtrosMesesPorSucursal(rut, periodo) {
+  const filas = getDb()
+    .prepare('SELECT sucursal_id, tipo_sii, folio FROM xml_otros_meses WHERE rut_empresa = ? AND periodo = ?')
+    .all(rut, periodo);
+  return new Set(filas.map((f) => `${f.sucursal_id}|${f.tipo_sii}-${f.folio}`));
 }
 
 /** Envíos al SII (Track ID y respuesta según DTESERVICE) de los documentos de un periodo. */
@@ -861,7 +954,7 @@ export function conteoSisgenPorTipo(rut, periodo) {
 export function docsSisgenDeTipo(rut, periodo, tipoSii) {
   return getDb()
     .prepare(
-      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor, s.nombre AS sucursal FROM docs_sisgen d
+      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor, d.sin_xml, s.nombre AS sucursal FROM docs_sisgen d
          JOIN sucursales s ON s.id = d.sucursal_id
         WHERE d.rut_emisor = ? AND d.periodo = ? AND d.tipo_sii = ?`
     )
@@ -910,11 +1003,24 @@ export function docSisgen(rut, tipoSii, folio) {
 export function boletasConProblemaApi(rut, periodo) {
   return getDb()
     .prepare(
-      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor FROM docs_sii a
+      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor, d.sin_xml, s.nombre AS sucursal FROM docs_sii a
          JOIN docs_sisgen d ON d.rut_emisor = a.rut_emisor AND d.tipo_sii = a.tipo_sii AND d.folio = a.folio AND d.periodo = a.periodo
+         JOIN sucursales s ON s.id = d.sucursal_id
         WHERE a.rut_emisor = ? AND a.periodo = ? AND a.fuente = 'API_BOLETA' AND a.estado <> 'ACEPTADO'`
     )
     .all(rut, periodo);
+}
+
+/**
+ * Borra las respuestas de la API de boletas guardadas para intentos sin timbre (folios de otra sucursal que
+ * Sisgen no timbró): se consultaron con los datos del intento, pero ese folio en el SII es otro documento.
+ */
+export function borrarConsultasDeIntentos(rut, periodo, intentos) {
+  if (!intentos.length) return 0;
+  const st = getDb().prepare(
+    `DELETE FROM docs_sii WHERE rut_emisor = ? AND periodo = ? AND tipo_sii = ? AND folio = ? AND fuente = 'API_BOLETA' AND fecha IS ?`
+  );
+  return transaccion(() => intentos.reduce((n, b) => n + Number(st.run(rut, periodo, b.tipo_sii, b.folio, b.fecha ?? null).changes), 0));
 }
 
 /** Reemplaza los bloques de folios externos detectados para un RUT/periodo/tipo. */

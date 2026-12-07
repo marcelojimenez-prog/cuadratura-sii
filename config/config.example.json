@@ -6,6 +6,20 @@
     "ambiente": "produccion",
     "_ambiente": "produccion | certificacion"
   },
+  "correo": {
+    "_instrucciones": "Cuenta para enviar los avisos del portal. Sin 'smtp', los correos no salen (quedan anotados).",
+    "de": "Portal Sisgen <avisos@sisgenchile.cl>",
+    "soporte": "soporte@sisgenchile.cl",
+    "urlPortal": "https://portal.visoft.cl",
+    "smtp": {
+      "host": "smtp.ejemplo.cl",
+      "port": 587,
+      "secure": false,
+      "usuario": "avisos@sisgenchile.cl",
+      "clave": "",
+      "_clave": "Completar SOLO aquí, nunca en el código ni en el chat."
+    }
+  },
   "empresas": [
     {
       "rut": "11111111-1",

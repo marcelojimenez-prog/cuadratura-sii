@@ -14,7 +14,8 @@ import { prepararDocumento } from '../lib/documentos/servicio.js';
 import { cargarConfig } from '../config.js';
 import authRouter, { requiereSesion } from './auth.js';
 import adminRouter from './admin.js';
-import { rutsPermitidos, puedeVer } from '../usuarios.js';
+import { rutsPermitidos, puedeVer, esCorreo } from '../usuarios.js';
+import { facturasParaCeder, cesionariosDe, crearCesion, anularCesionPorEnviar } from '../cesiones.js';
 
 const r = Router();
 
@@ -29,6 +30,37 @@ r.use('/admin', adminRouter);
 const noEncontrado = (res) => res.status(404).json({ error: 'Razón social no encontrada' });
 
 r.get('/empresas', (req, res) => res.json(listarEmpresas(rutsPermitidos(req.usuario))));
+
+// ---------- Ceder documentos (factoring) ----------
+/** Facturas para ceder (últimos meses, o una por folio) y los factorings que la razón social ya usó. */
+r.get('/ceder/:rut', (req, res) => {
+  const { rut } = req.params;
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  const folio = req.query.folio ? Number(req.query.folio) : undefined;
+  res.json({ facturas: facturasParaCeder(rut, { folio }), cesionarios: cesionariosDe(rut),
+    correo: esCorreo(req.usuario.usuario) ? req.usuario.usuario : null }); // los usuarios de cliente entran con su correo
+});
+
+r.post('/ceder/:rut', (req, res) => {
+  const { rut } = req.params;
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  try {
+    res.status(201).json(crearCesion(rut, req.body, req.usuario.id));
+  } catch (e) {
+    res.status(e.status ?? 500).json({ error: e.message });
+  }
+});
+
+r.delete('/ceder/:rut/:id', (req, res) => {
+  const { rut } = req.params;
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  try {
+    anularCesionPorEnviar(rut, Number(req.params.id));
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(e.status ?? 500).json({ error: e.message });
+  }
+});
 
 /** Resultado completo de cuadratura de una razón social en un periodo. */
 r.get('/cuadratura/:rut/:periodo', (req, res) => {

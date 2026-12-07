@@ -74,11 +74,14 @@ export function haceCuanto(utc, ahora = Date.now()) {
 export const ESTADO_CLIENTE = {
   urgente: { texto: 'Alertas urgentes', color: 'danger' },
   revisar: { texto: 'Por revisar', color: 'warning' },
+  sinVerificar: { texto: 'Falta verificar en el SII', color: 'warning' },
   sinSii: { texto: 'Sin consultar SII', color: 'secondary' },
   sinDatos: { texto: 'Sin datos', color: 'light' },
   ok: { texto: 'Todo cuadra', color: 'success' },
 };
-export const GRAVEDAD = { urgente: 0, revisar: 1, sinSii: 2, sinDatos: 3, ok: 4 };
+export const GRAVEDAD = { urgente: 0, revisar: 1, sinVerificar: 2, sinSii: 3, sinDatos: 4, ok: 5 };
+/** Solicitud de acceso desde la pantalla de ingreso (y su pestaña Solicitudes): apagada por ahora (ver server/solicitudes.js). */
+export const SOLICITAR_ACCESO = false;
 export const numeroRut = (rut) => Number(String(rut ?? '').split('-')[0].replace(/\D/g, '')) || 0;
 export const formatoRut = (rut) => {
   if (!rut) return '—';

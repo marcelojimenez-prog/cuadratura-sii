@@ -1,6 +1,6 @@
 // Tareas automáticas del portal (para que nadie tenga que actualizar a mano):
-//  - Cada 15 minutos, antes que nada: consulta al SII del mes en curso (y del anterior los primeros
-//    10 días) de todas las razones sociales.
+//  - Cada 15 minutos, antes que nada: consulta rápida al SII del mes en curso (y del anterior los primeros
+//    10 días) de todas las razones sociales. La revisión de boletas una por una va después, por turnos.
 //  - Cada noche: consulta al SII de todos los meses que se cuadran (según la vigencia de los folios
 //    de facturas y notas: desde la autorización del CAF vigente más antiguo) y reimporta por red las
 //    sucursales que tienen ruta de datos (las que usan el agente envían sus ventas solas).
@@ -28,6 +28,8 @@ let ocupado = false;
 let ultimaNocturna = null;
 let ultimaCompleta = 0;
 let colaNocturna = []; // meses pendientes de la revisión nocturna: { emp, periodo }
+let colaBarrido = [];  // razones sociales pendientes de la revisión completa de boletas (una vez por hora)
+let barriendo = false; // la revisión completa corre aparte: nunca bloquea la consulta rápida de cada ronda
 
 const periodo = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 function periodosRecientes(ahora = new Date()) {
@@ -93,6 +95,23 @@ export function armarColaNocturna(empresas, cafsDe, hoy = new Date()) {
   return empresas.flatMap((emp) => mesesACuadrar(cafsDe(emp.rut), hoy).filter((p) => !recientes.has(p)).map((p) => ({ emp, periodo: p })));
 }
 
+/**
+ * Revisión completa de boletas (una por una en la API del SII) del mes en curso. Con clientes de decenas de
+ * miles de boletas tarda mucho (incluso más de una ronda), así que corre aparte, una razón social a la vez,
+ * sin bloquear la consulta rápida de cada 15 minutos.
+ */
+function iniciarBarrido() {
+  if (barriendo || !colaBarrido.length) return;
+  barriendo = true;
+  (async () => {
+    const conCertificadoLocal = certificadosLocales();
+    while (colaBarrido.length) {
+      const emp = colaBarrido.shift();
+      await consultarEmpresa(emp, periodosRecientes(), conCertificadoLocal, { barrido: true });
+    }
+  })().catch((e) => log(`Revisión de boletas: error ${e.message}`)).finally(() => { barriendo = false; });
+}
+
 /** Avanza la revisión nocturna hasta el límite de tiempo; lo que falte sigue en la próxima ronda. */
 async function avanzarColaNocturna(limite) {
   const conCertificadoLocal = certificadosLocales();
@@ -131,7 +150,9 @@ export async function consultarPeriodo(rut, p) {
   const emp = getDb().prepare('SELECT rut, razon_social FROM empresas WHERE rut = ?').get(rut);
   if (!emp) return;
   log(`Documento corregido en ${emp.razon_social} ${p}: consultando al SII`);
-  await consultarEmpresa(emp, [p], certificadosLocales());
+  // Consulta rápida: los documentos corregidos o republicados se verifican uno por uno igual (sin esperar
+  // la revisión de todas las boletas del mes, que con mucho volumen tarda varios minutos)
+  await consultarEmpresa(emp, [p], certificadosLocales(), { barrido: false });
 }
 
 /** Consulta inmediata de todos los meses que se cuadran (al conectarse un agente por primera vez). */
@@ -162,10 +183,14 @@ async function tick() {
   if (ocupado) return;
   ocupado = true;
   try {
-    // 1. Siempre primero el mes en curso; la revisión completa de boletas, una vez por hora
-    const completa = Date.now() - ultimaCompleta >= 55 * 60 * 1000;
-    if (completa) ultimaCompleta = Date.now();
-    await consultarSii({ barrido: completa });
+    // 1. Siempre primero la consulta rápida del mes en curso de TODAS las razones sociales
+    await consultarSii({ barrido: false });
+    // La revisión completa de boletas se arma una vez por hora y corre aparte (no bloquea las rondas)
+    if (Date.now() - ultimaCompleta >= 55 * 60 * 1000 && !colaBarrido.length && !barriendo) {
+      ultimaCompleta = Date.now();
+      colaBarrido = empresasReales();
+    }
+    iniciarBarrido();
     // 2. A las 3:00 se reimporta por red y se arma la revisión nocturna de todos los meses que se cuadran
     const ahora = new Date();
     const hoy = ahora.toDateString();

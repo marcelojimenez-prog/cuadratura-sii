@@ -118,7 +118,7 @@ export default function Documentos({ datos, filtroInicial }) {
   return (
     <div className="card tarjeta">
       <div className="card-header">
-        <div className="row g-2 align-items-center">
+        <div className="row g-2 align-items-center" data-recorrido="detalle-filtros">
           <div className="col-12 col-md-3">
             <input className="form-control form-control-sm" placeholder="Buscar folio, RUT o cliente" value={f.buscar} onChange={set('buscar')} aria-label="Buscar" />
           </div>
@@ -178,7 +178,8 @@ export default function Documentos({ datos, filtroInicial }) {
           </thead>
           <tbody>
             {vista.map((d, i) => (
-              <tr key={`${d.tipoSii}-${d.folio}-${d.sucursal}-${i}`} className="fila-click" onClick={() => setDetalle(d)}>
+              <tr key={`${d.tipoSii}-${d.folio}-${d.sucursal}-${i}`} className="fila-click" onClick={() => setDetalle(d)}
+                data-recorrido={i === 0 ? 'detalle-fila' : undefined}>
                 <td className="small">{d.tipoNombre}</td>
                 <td className="tabla-num col-folio">{numero(d.folio)}</td>
                 <td className="small text-nowrap">{fecha(d.fecha)}</td>

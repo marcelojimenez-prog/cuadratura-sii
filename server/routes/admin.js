@@ -4,12 +4,14 @@ import { requiereAdmin } from './auth.js';
 import {
   guardarCliente, buscarCliente, actualizarCliente, asignarEmpresa, listarClientes, listarEmpresasAdmin,
   listarUsuariosAdmin, crearUsuario, buscarUsuario, usuarioPorId, actualizarUsuario, activarUsuario, fijarClave,
-  adminsActivos, listarIngresos,
+  adminsActivos, listarIngresos, esCorreo, correoEnUso,
 } from '../usuarios.js';
 import { claveTemporal } from '../lib/auth/claves.js';
+import { listarSolicitudes, solicitudesPendientes, aprobarSolicitud, rechazarSolicitud, enviarBienvenida } from '../solicitudes.js';
+import { listarCorreos, configCorreo } from '../correo.js';
 import { listarEmpresas, getDb, anotarErrorSii } from '../db.js';
 import { estadoEmpresa, filaCliente, sucursalesEstado, numeroRut, gravedadEmpresa } from '../lib/cuadratura/resumen.js';
-import { generarLlaveAgente, generarLlaveInstalacion, activarAgente } from '../agentes.js';
+import { generarLlaveAgente, generarLlaveInstalacion, activarAgente, activarAgentePorId } from '../agentes.js';
 import { sincronizarEmpresa } from '../lib/sii/sincronizar.js';
 import { clienteRemoto } from '../lib/sii/clientes.js';
 import { agenteDisponible, estadoCertificado } from '../lib/sii/remoto.js';
@@ -129,6 +131,13 @@ r.post('/clientes/:id/llave-instalacion', (req, res) => {
   res.status(201).json({ sucursal: `nueva sucursal de ${c.nombre}`, llave: generarLlaveInstalacion(c.id) });
 });
 
+/** Activa o desactiva un agente (cambio de equipo: se desactiva el antiguo para instalar el nuevo). */
+r.patch('/agentes/:id', (req, res) => {
+  if (typeof req.body?.activo !== 'boolean') return error(res, 400, 'Datos no válidos');
+  if (!activarAgentePorId(id(req.params.id), req.body.activo)) return error(res, 404, 'Agente no encontrado');
+  res.json({ ok: true });
+});
+
 r.patch('/sucursales/:id/agente', (req, res) => {
   const s = sucursal(id(req.params.id));
   if (!s || typeof req.body?.activo !== 'boolean') return error(res, 400, 'Datos no válidos');
@@ -142,7 +151,39 @@ r.get('/datos', (_req, res) => {
     clientes: listarClientes().map((c) => ({ id: c.id, nombre: c.nombre, activo: !!c.activo, empresas: c.empresas.length, usuarios: c.usuarios.length })),
     empresas: listarEmpresasAdmin(),
     usuarios: listarUsuariosAdmin(),
+    solicitudesPendientes: solicitudesPendientes(),
   });
+});
+
+// ---------- Solicitudes de acceso ----------
+r.get('/solicitudes', (_req, res) => res.json(listarSolicitudes()));
+
+/** Aprueba una solicitud: crea el usuario (su correo es su usuario) en el cliente elegido y entrega la clave temporal. */
+r.post('/solicitudes/:id/aprobar', async (req, res) => {
+  const cid = id(req.body?.clienteId);
+  if (!cid || !buscarCliente(cid)) return error(res, 400, 'Elige el cliente al que pertenece');
+  const clave = claveTemporal();
+  let u;
+  try {
+    u = aprobarSolicitud(id(req.params.id), { clienteId: cid, clave, adminId: req.usuario.id });
+  } catch (e) {
+    return error(res, 400, e.message);
+  }
+  // La clave temporal le llega por correo; igual se muestra al administrador por si el correo no sale
+  const envio = await enviarBienvenida({ correo: u.correo ?? u.usuario, nombre: u.nombre, clave });
+  res.json({ id: u.id, usuario: u.usuario, claveTemporal: clave, correoEnviado: envio.enviado });
+});
+
+/** Correos que envió el portal (o que no pudo enviar) y si hay cuenta de envío configurada. */
+r.get('/correos', (_req, res) => res.json({ configurado: !!configCorreo().smtp, soporte: configCorreo().soporte, correos: listarCorreos() }));
+
+r.post('/solicitudes/:id/rechazar', (req, res) => {
+  try {
+    rechazarSolicitud(id(req.params.id), req.usuario.id);
+    res.json({ ok: true });
+  } catch (e) {
+    error(res, 400, e.message);
+  }
 });
 
 const periodoValido = (p) => (/^\d{4}-\d{2}$/.test(p ?? '') ? p : null);
@@ -187,7 +228,7 @@ r.get('/clientes/:id/ficha', (req, res) => {
     resumen: filaCliente({}, razones, razones.flatMap((x) => x.sucursales)),
     razones,
     usuarios: listarUsuariosAdmin().filter((u) => u.cliente_id === c.id).map((u) => ({
-      id: u.id, usuario: u.usuario, nombre: u.nombre, activo: !!u.activo, ultimoIngreso: u.ultimo_ingreso,
+      id: u.id, usuario: u.usuario, correo: u.correo, nombre: u.nombre, activo: !!u.activo, ultimoIngreso: u.ultimo_ingreso,
       debeCambiarClave: !!u.debe_cambiar_clave, bloqueado: u.bloqueado,
     })),
   });
@@ -227,15 +268,20 @@ r.put('/empresas/:rut/cliente', (req, res) => {
 // ---------- Usuarios ----------
 /** Crea un usuario y devuelve su clave temporal (se muestra una sola vez en el panel). */
 r.post('/usuarios', (req, res) => {
-  const { usuario, nombre, rol, clienteId } = req.body ?? {};
+  const { nombre, rol, clienteId } = req.body ?? {};
   if (!['admin', 'cliente'].includes(rol)) return error(res, 400, 'Rol no válido');
   if (!String(nombre ?? '').trim()) return error(res, 400, 'Ingresa el nombre');
-  if (!/^[a-zA-Z0-9._-]{3,40}$/.test(String(usuario ?? ''))) return error(res, 400, 'Usuario: 3 a 40 caracteres (letras, números, punto, guion)');
-  if (buscarUsuario(usuario)) return error(res, 409, 'Ese nombre de usuario ya existe');
+  const correo = String(req.body?.correo ?? '').trim().toLowerCase() || null;
+  // Usuarios de cliente: su correo es su usuario (y adonde llegan los avisos). Equipo Sisgen: usuario libre, correo opcional
+  const usuario = rol === 'cliente' ? correo : String(req.body?.usuario ?? '').trim();
+  if (rol === 'cliente' && !esCorreo(correo ?? '')) return error(res, 400, 'Ingresa un correo válido: será su usuario para entrar');
+  if (rol === 'admin' && !/^[a-zA-Z0-9._-]{3,40}$/.test(usuario)) return error(res, 400, 'Usuario: 3 a 40 caracteres (letras, números, punto, guion)');
+  if (correo && !esCorreo(correo)) return error(res, 400, 'Correo no válido');
+  if (buscarUsuario(usuario) || (correo && correoEnUso(correo))) return error(res, 409, 'Ese usuario o correo ya existe');
   const cid = rol === 'cliente' ? id(clienteId) : null;
   if (rol === 'cliente' && (!cid || !buscarCliente(cid))) return error(res, 400, 'Elige el cliente del usuario');
   const clave = claveTemporal();
-  const u = crearUsuario({ usuario, nombre: String(nombre).trim(), clave, rol, clienteId: cid });
+  const u = crearUsuario({ usuario, nombre: String(nombre).trim(), clave, rol, clienteId: cid, correo });
   res.status(201).json({ id: u.id, usuario: u.usuario, claveTemporal: clave });
 });
 
@@ -249,7 +295,13 @@ r.patch('/usuarios/:id', (req, res) => {
   }
   if (clienteId != null && (u.rol !== 'cliente' || !buscarCliente(id(clienteId)))) return error(res, 400, 'Cliente no válido');
   if (nombre != null && !String(nombre).trim()) return error(res, 400, 'Nombre inválido');
-  actualizarUsuario(u.id, { nombre, clienteId: clienteId == null ? null : id(clienteId) });
+  let correo;
+  if (req.body?.correo !== undefined) {
+    correo = String(req.body.correo ?? '').trim().toLowerCase();
+    if (correo && !esCorreo(correo)) return error(res, 400, 'Correo no válido');
+    if (correo && correoEnUso(correo, u.id)) return error(res, 409, 'Ese correo ya lo usa otro usuario');
+  }
+  actualizarUsuario(u.id, { nombre, clienteId: clienteId == null ? null : id(clienteId), correo });
   if (activo != null) activarUsuario(u.id, !!activo);
   res.json({ ok: true });
 });

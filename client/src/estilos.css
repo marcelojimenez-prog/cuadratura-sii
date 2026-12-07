@@ -421,3 +421,40 @@ a, .btn-link { color: var(--marca); }
 .menu-pie .cuenta { margin-bottom: 0; }
 .menu-pie .cuenta-lista { top: auto; bottom: calc(100% + .35rem); }
 .marca-menu .texto-marca { white-space: nowrap; }
+
+/* ===== Introducción para usuarios nuevos: bienvenida en láminas + recorrido por la pantalla ===== */
+.induccion-fondo { background: rgba(20, 30, 45, .45); }
+.induccion-ventana { position: relative; padding: 2rem 2rem 1.25rem; border: 0; border-radius: 1rem; box-shadow: 0 20px 50px rgba(0,0,0,.2); }
+.induccion-cerrar { position: absolute; top: 1rem; right: 1rem; }
+.induccion-icono { width: 3.5rem; height: 3.5rem; margin: 0 auto .9rem; border-radius: 50%; background: #e9f1fb; color: var(--marca);
+  display: flex; align-items: center; justify-content: center; }
+.induccion-icono svg { width: 1.75rem; height: 1.75rem; }
+.induccion-saludo { text-align: center; color: var(--marca); font-weight: 600; font-size: .9rem; margin-bottom: .2rem; }
+.induccion-texto { color: #3d4349; min-height: 9.5rem; }
+.lista-induccion { padding-left: 1.1rem; margin-bottom: 0; }
+.lista-induccion li { margin-bottom: .5rem; }
+.lista-induccion.colores { list-style: none; padding-left: 0; }
+.lista-induccion.colores .badge { display: inline-block; min-width: 6.5rem; margin-right: .5rem; }
+.induccion-puntos { display: flex; justify-content: center; gap: .45rem; margin: 1.1rem 0 1rem; }
+.induccion-puntos button { width: .6rem; height: .6rem; padding: 0; border: 0; border-radius: 50%; background: #d5d9de; }
+.induccion-puntos button.activo { background: var(--marca); width: 1.4rem; border-radius: 999px; }
+
+.recorrido, .recorrido-velo { position: fixed; inset: 0; z-index: 1060; }
+.recorrido-velo { background: rgba(20, 30, 45, .45); }
+.recorrido-foco { position: fixed; border-radius: .6rem; box-shadow: 0 0 0 9999px rgba(20, 30, 45, .5); outline: 2px solid #fff;
+  transition: top .2s ease, left .2s ease, width .2s ease, height .2s ease; pointer-events: none; }
+.recorrido-burbuja { position: fixed; width: min(20rem, calc(100vw - 24px)); background: #fff; border-radius: .75rem;
+  padding: 1rem 1.1rem .75rem; box-shadow: 0 12px 32px rgba(0,0,0,.25); }
+@media (prefers-reduced-motion: reduce) { .recorrido-foco { transition: none; } }
+.recorrido-cargando { top: 50%; left: 50%; transform: translate(-50%, -50%); width: auto; padding: .75rem 1.1rem; font-size: .9rem; }
+.recorrido-pantalla { font-weight: 600; color: var(--marca); text-transform: uppercase; letter-spacing: .4px; font-size: .72rem; }
+.recorrido-avance { height: 3px; background: #e9edf1; border-radius: 3px; margin-bottom: .6rem; overflow: hidden; }
+.recorrido-avance div { height: 100%; background: var(--marca); transition: width .2s ease; }
+
+/* ===== Ayuda: las explicaciones de la introducción en una página ===== */
+.ayuda-icono { width: 2rem; height: 2rem; border-radius: 50%; background: #e9f1fb; color: var(--marca); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.ayuda-texto p:last-child, .ayuda-texto ul { margin-bottom: 0; }
+.ayuda-lista { list-style: none; padding-left: 0; margin-bottom: 0; font-size: .92rem; }
+.ayuda-lista li { padding: .45rem 0; border-top: 1px solid #f0f2f4; }
+.ayuda-lista li:first-child { border-top: 0; }
+.ayuda-pestana { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--marca); margin-bottom: .15rem; }

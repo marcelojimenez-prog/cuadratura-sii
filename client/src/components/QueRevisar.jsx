@@ -40,17 +40,17 @@ export default function QueRevisar({ usuario, abrir, titulo = 'Qué revisar', co
           <h1 className="h4 mb-0">{titulo}</h1>
           <div className="text-secondary small">{periodo ? nombrePeriodo(periodo) : textoMesInicial(datos?.empresas)}</div>
         </div>
-        <SelectorMes valor={periodo} periodos={datos?.periodos} alCambiar={setPeriodo} permitirUltimo />
+        <div data-recorrido="mes-inicio"><SelectorMes valor={periodo} periodos={datos?.periodos} alCambiar={setPeriodo} permitirUltimo /></div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
       {cargando && !datos && <div className="text-secondary">Cargando…</div>}
       {conVentas && datos && <div style={{ opacity: cargando ? 0.6 : 1 }}><GraficoVentas razones={datos.ventas} /></div>}
       {conVentas && datos && <TarjetasRazones datos={datos} abrir={abrir} atenuado={cargando} />}
       {!conVentas && datos && conAlgo.length === 0 && (
-        <div className="alert alert-success">Todo cuadra: no hay nada pendiente por revisar{periodo ? ` en ${nombrePeriodo(periodo).toLowerCase()}` : ''}.</div>
+        <div className="alert alert-success" data-recorrido="revisar-lista">Todo cuadra: no hay nada pendiente por revisar{periodo ? ` en ${nombrePeriodo(periodo).toLowerCase()}` : ''}.</div>
       )}
       {!conVentas && datos && conAlgo.length > 0 && (
-        <div className="card tarjeta" style={{ opacity: cargando ? 0.6 : 1 }}>
+        <div className="card tarjeta" style={{ opacity: cargando ? 0.6 : 1 }} data-recorrido="revisar-lista">
           <ul className="list-group list-group-flush">
             {conAlgo.map((e) => (
               <li key={e.rut} className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
@@ -92,7 +92,7 @@ function TarjetasRazones({ datos, abrir, atenuado }) {
   if (!lista.length) return null;
   return (
     <div className="row g-3 tarjetas-razones" style={{ opacity: atenuado ? 0.6 : 1 }}>
-      {lista.map((e) => {
+      {lista.map((e, i) => {
         const mes = e.periodo ? nombrePeriodo(e.periodo).split(' ')[0].toLowerCase() : '';
         let estado;
         if (e.sinDatos) estado = <span className="text-secondary">Sin ventas{mes ? ` en ${mes}` : ''}</span>;
@@ -111,10 +111,13 @@ function TarjetasRazones({ datos, abrir, atenuado }) {
           if (e.plazoIva && new Date().toLocaleDateString('sv-SE').slice(0, 7) > e.periodo) estado = (
             <>{estado}<div className="text-secondary">Corrige antes del {e.plazoIva.slice(8, 10)}-{e.plazoIva.slice(5, 7)} (plazo del IVA)</div></>
           );
+        } else if (e.sinVerificar > 0 && e.periodo < new Date().toLocaleDateString('sv-SE').slice(0, 7)) {
+          // Mes cerrado con documentos que el SII aún no confirma: no se puede decir que todo cuadra
+          estado = <span className="text-warning-emphasis"><Icono nombre="reloj" />{numero(e.sinVerificar)} {e.sinVerificar === 1 ? 'documento' : 'documentos'} sin verificar en el SII</span>;
         } else estado = <span className="text-success"><Icono nombre="ok" />Todo cuadra con el SII</span>;
         return (
           <div key={e.rut} className="col-12 col-md-6 col-xl-4">
-            <div className="card tarjeta h-100">
+            <div className="card tarjeta h-100" data-recorrido={i === 0 ? 'tarjeta' : undefined}>
               <div className="card-body d-flex flex-column">
                 <div className="fw-semibold">{e.razonSocial}</div>
                 <div className="small text-secondary mb-3">RUT {formatoRut(e.rut)} · {e.sucursales} {e.sucursales === 1 ? 'sucursal' : 'sucursales'}</div>

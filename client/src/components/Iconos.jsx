@@ -4,6 +4,7 @@ const base = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke
 const RUTAS = {
   inicio: <><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-6h4v6" /></>,
   revisar: <><path d="M12 3l9 16H3z" /><path d="M12 10v4" /><path d="M12 17h.01" /></>,
+  ceder: <><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h8" /><path d="M14 3l4 4v3" /><path d="M8 9h4" /><path d="M8 13h3" /><path d="M14 17h7" /><path d="M18 14l3 3-3 3" /></>,
   buscar: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></>,
   clientes: <><path d="M3 21V8l9-5 9 5v13" /><path d="M9 21v-6h6v6" /><path d="M3 21h18" /></>,
   usuarios: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5" /><circle cx="17.5" cy="9" r="2.5" /><path d="M16.5 14.6c2.4.2 4.3 1.9 5 4.9" /></>,
@@ -15,6 +16,7 @@ const RUTAS = {
   ok: <><circle cx="12" cy="12" r="9" /><path d="M8 12l3 3 5-6" /></>,
   aviso: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6" /><path d="M12 16.5h.01" /></>,
   reloj: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  ayuda: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2" /><path d="M12 17h.01" /></>,
 };
 
 export default function Icono({ nombre }) {
