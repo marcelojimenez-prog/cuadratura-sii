@@ -18,3 +18,12 @@ test('se ofrece solo al agente piloto y solo si tiene una versión más antigua'
   assert.ok(actualizacionPara(4, '1.6.0', { ...m, agentes: 'todos' }));
   assert.equal(actualizacionPara(3, '1.6.0', null), null);
 });
+
+test('con dos publicaciones se ofrece la más nueva que le corresponda al agente', () => {
+  const github = { version: '1.8.0', sha256: 'a8', firma: 'f8', agentes: 'todos' };
+  const piloto = { version: '1.9.0', sha256: 'a9', firma: 'f9', agentes: [3] };
+  assert.equal(actualizacionPara(3, '1.7.0', [github, piloto]).version, '1.9.0');
+  assert.equal(actualizacionPara(4, '1.7.0', [github, piloto]).version, '1.8.0');
+  assert.equal(actualizacionPara(4, '1.8.0', [github, piloto]), null);
+  assert.equal(actualizacionPara(4, '1.7.0', []), null);
+});

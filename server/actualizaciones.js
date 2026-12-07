@@ -1,13 +1,17 @@
 // Actualización en línea del Agente Sisgen.
-// La versión publicada vive en data/actualizaciones/agente.json (la crea scripts/publicar-agente.js) junto a su .exe.
-// Se ofrece solo a los agentes elegidos (prueba piloto) o a todos.
+// La versión publicada vive en agente.json (lo crea scripts/publicar-agente.js) junto a su .exe, en dos lugares:
+//   - agente/publicado/   va en GitHub: la versión para todos llega al servidor con el `git pull` del portal.
+//   - data/actualizaciones/   solo en el equipo/servidor (no va en GitHub): pruebas piloto con algunos agentes.
+// A cada agente se le ofrece la versión más nueva de las dos que le corresponda. El agente comprueba la firma
+// de Sisgen antes de instalar, así que el .exe en GitHub no permite instalar nada que Sisgen no haya firmado.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CARPETA_ACTUALIZACIONES = path.join(RAIZ, 'data', 'actualizaciones');
-const MANIFIESTO = path.join(CARPETA_ACTUALIZACIONES, 'agente.json');
+export const CARPETA_PUBLICADO = path.join(RAIZ, 'agente', 'publicado');
+const CARPETAS = [CARPETA_ACTUALIZACIONES, CARPETA_PUBLICADO];
 
 export function compararVersiones(a, b) {
   const pa = String(a ?? '').split('.').map((x) => parseInt(x, 10) || 0);
@@ -19,12 +23,29 @@ export function compararVersiones(a, b) {
   return 0;
 }
 
-export function versionPublicada(archivo = MANIFIESTO) {
-  try { return JSON.parse(fs.readFileSync(archivo, 'utf8')); } catch { return null; }
+/** Versiones publicadas (de data/actualizaciones y de agente/publicado), cada una con la carpeta de su .exe. */
+export function publicaciones(carpetas = CARPETAS) {
+  const lista = [];
+  for (const carpeta of carpetas) {
+    try { lista.push({ ...JSON.parse(fs.readFileSync(path.join(carpeta, 'agente.json'), 'utf8')), carpeta }); } catch { /* no hay */ }
+  }
+  return lista;
 }
 
-/** La actualización que corresponde a este agente (o null): más nueva que la suya y el agente está habilitado para recibirla. */
-export function actualizacionPara(agenteId, versionAgente, manifiesto = versionPublicada()) {
+/** La versión publicada más nueva (para mostrar el estado). */
+export function versionPublicada(lista = publicaciones()) {
+  return lista.reduce((a, b) => (!a || compararVersiones(b.version, a.version) > 0 ? b : a), null);
+}
+
+/**
+ * La actualización que corresponde a este agente (o null): más nueva que la suya y el agente está habilitado para recibirla.
+ * Recibe una publicación o una lista (se elige la más nueva que le corresponda).
+ */
+export function actualizacionPara(agenteId, versionAgente, manifiesto = publicaciones()) {
+  if (Array.isArray(manifiesto)) {
+    return manifiesto.map((m) => actualizacionPara(agenteId, versionAgente, m)).filter(Boolean)
+      .reduce((a, b) => (!a || compararVersiones(b.version, a.version) > 0 ? b : a), null);
+  }
   if (!manifiesto?.version || !manifiesto.sha256 || !manifiesto.firma) return null;
   // Los agentes anteriores a 1.6.0 no saben actualizarse: no se les ofrece nada
   if (!versionAgente || compararVersiones(versionAgente, '1.6.0') < 0) return null;
@@ -34,8 +55,9 @@ export function actualizacionPara(agenteId, versionAgente, manifiesto = versionP
   return { version: manifiesto.version, sha256: manifiesto.sha256, firma: manifiesto.firma };
 }
 
-export function archivoActualizacion(manifiesto = versionPublicada()) {
+/** El .exe de una publicación (o null si falta). */
+export function archivoActualizacion(manifiesto) {
   if (!manifiesto?.archivo) return null;
-  const ruta = path.join(CARPETA_ACTUALIZACIONES, path.basename(manifiesto.archivo));
+  const ruta = path.join(manifiesto.carpeta ?? CARPETA_ACTUALIZACIONES, path.basename(manifiesto.archivo));
   return fs.existsSync(ruta) ? ruta : null;
 }

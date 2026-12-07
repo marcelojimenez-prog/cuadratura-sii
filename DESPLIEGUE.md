@@ -190,5 +190,12 @@ sudo systemctl restart portal-sisgen
 ## Qué NO va al servidor
 
 - `config/firma-agente.pem`: llave para firmar las actualizaciones del agente. Se queda en el equipo donde
-  se compila el agente; ahí se publican las versiones y luego se suben al servidor (`data/actualizaciones`).
+  se compila el agente; ahí se publican las versiones (`node scripts/publicar-agente.js --todos`).
+
+## Actualización del agente en las sucursales
+
+El agente firmado para todas las sucursales va en GitHub, en `agente/publicado/` (`agente.json` + `.exe`).
+Llega al servidor con el `git pull` del punto 9 y los agentes instalados se actualizan solos en unos minutos
+(cada uno comprueba la firma de Sisgen antes de instalar). No hay que copiar nada a mano.
+`data/actualizaciones/` queda solo para pruebas piloto con algunos agentes (`--solo`).
 - Certificados `.pfx` de clientes: las consultas al SII las hace cada agente con el certificado de su sucursal.
