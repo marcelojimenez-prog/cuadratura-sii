@@ -35,6 +35,8 @@ export function detallarOtroMes(a, filas) {
   a.fechaHasta = fechas.at(-1) ?? a.fechaHasta;
   a.sucursal = sucursales.join(', ');
   a.monto = filas.reduce((s, f) => s + (f.total || 0), 0);
+  // Todos los folios están en las ventas de Sisgen de otro mes: está todo en orden, no es una alerta
+  a.explicado = n === total;
   const fechaTxt = a.fechaDesde === a.fechaHasta ? `con fecha ${fechaCl(a.fechaDesde)}` : `con fechas del ${fechaCl(a.fechaDesde)} al ${fechaCl(a.fechaHasta)}`;
   a.motivo = `${total === 1 ? 'Está' : 'Están'} en las ventas de ${periodos.map(nombreMes).join(' y ')}, ${fechaTxt}` +
     (n < total ? ` (${n} de ${total} folios)` : '') +
@@ -62,6 +64,9 @@ export function calcularCuadratura(rut, periodo) {
   for (const a of resultado.alertas) {
     if (a.codigo === 'FOLIO_OTRO_MES') detallarOtroMes(a, foliosEnOtrosPeriodos(rut, a.tipoSii, a.folio, a.folioHasta ?? a.folio, periodo));
   }
+  // Folios que se saltan en este mes porque están en las ventas de otro mes (p. ej. notas de crédito del 31 con
+  // XML del día 1): no faltan y no hay nada que revisar. Solo queda el aviso si algo no calza (no están en Sisgen).
+  resultado.alertas = resultado.alertas.filter((a) => !(a.codigo === 'FOLIO_OTRO_MES' && a.explicado));
   const hoy = new Date();
   const cafs = rangosCaf(rut);
   // Facturas/notas no recibidas por el SII con el CAF vencido: hay que anular el folio
