@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actualizacionPara, compararVersiones } from '../actualizaciones.js';
+import { actualizacionPara, compararVersiones, listoParaActualizar } from '../actualizaciones.js';
 
 const m = { version: '1.6.1', sha256: 'ab', firma: 'x', archivo: 'SisgenAgente-1.6.1.exe', agentes: [3] };
 
@@ -26,4 +26,17 @@ test('con dos publicaciones se ofrece la más nueva que le corresponda al agente
   assert.equal(actualizacionPara(4, '1.7.0', [github, piloto]).version, '1.8.0');
   assert.equal(actualizacionPara(4, '1.8.0', [github, piloto]), null);
   assert.equal(actualizacionPara(4, '1.7.0', []), null);
+});
+
+test('la actualización se ofrece tras 5 minutos de conexión sin cortes', () => {
+  const min = 60000, t0 = 1e12;
+  assert.equal(listoParaActualizar(901, t0), false);            // recién parte
+  assert.equal(listoParaActualizar(901, t0 + 2 * min), false);
+  assert.equal(listoParaActualizar(901, t0 + 4 * min), false);
+  assert.equal(listoParaActualizar(901, t0 + 5 * min), true);   // 5 minutos seguidos
+  assert.equal(listoParaActualizar(901, t0 + 10 * min), false); // 5 min sin saludar: volvió a partir
+  assert.equal(listoParaActualizar(901, t0 + 15 * min), false); // de nuevo sin saludar
+  assert.equal(listoParaActualizar(901, t0 + 17 * min), false);
+  assert.equal(listoParaActualizar(901, t0 + 19 * min), false);
+  assert.equal(listoParaActualizar(901, t0 + 20 * min), true);
 });

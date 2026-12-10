@@ -1,6 +1,6 @@
 // Actualización en línea del agente: el portal ofrece una versión nueva en la respuesta de /hola;
 // el agente la descarga, comprueba la firma de Sisgen (llave pública incluida en el programa),
-// se reemplaza y reinicia el servicio. Si la versión nueva no logra conectarse al portal, vuelve sola a la anterior.
+// se reemplaza y reinicia el servicio de inmediato (sin seguir trabajando). Si la versión nueva no logra conectarse al portal, vuelve sola a la anterior.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -137,12 +137,16 @@ namespace SisgenAgente
             catch (Exception e) { Log.Error("Verificando firma: " + e.Message); return false; }
         }
 
-        /// <summary>Detiene e inicia el servicio desde un proceso aparte (el servicio no puede reiniciarse a sí mismo).</summary>
+        /// <summary>
+        /// Reinicia el servicio: el proceso termina con error y Windows lo vuelve a iniciar al minuto (recuperación
+        /// ante fallas; si eso no ocurre, la tarea vigilante lo inicia). Antes se hacía "net stop" + "net start"
+        /// desde otro proceso, y si el agente tardaba en detenerse el servicio quedaba detenido.
+        /// </summary>
         public static void Reiniciar()
         {
-            Process.Start(new ProcessStartInfo("cmd.exe",
-                "/c ping -n 4 127.0.0.1 >nul & net stop " + NombreServicio + " & net start " + NombreServicio)
-            { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+            Vigilante.Asegurar();
+            Log.Info("Reiniciando el servicio (Windows lo vuelve a iniciar en 1 minuto).");
+            Environment.Exit(1);
         }
 
         /// <summary>Compara versiones tipo 1.6.0.</summary>
