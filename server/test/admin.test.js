@@ -138,12 +138,13 @@ test('solicitud de acceso: queda pendiente, el cliente se sugiere por el RUT y a
     const x = await fetch(`${base}/api/auth/solicitar-acceso`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
     return x.status;
   };
-  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'no-es-correo', rutEmpresa: '11.111.111-1' }), 400);
-  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', rutEmpresa: '11.111.111-2' }), 400);
-  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', rutEmpresa: '11.111.111-1' }), 200);
+  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'no-es-correo', empresa: 'Empresa A', rutEmpresa: '11.111.111-1' }), 400);
+  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', rutEmpresa: '11.111.111-1' }), 400); // falta la empresa
+  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', empresa: 'Empresa A', rutEmpresa: '11.111.111-2' }), 400);
+  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', empresa: 'Empresa A', rutEmpresa: '11.111.111-1' }), 200);
   // Repetirla no crea otra; un RUT que no está en el portal se responde igual (no se revela qué empresas existen)
-  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', rutEmpresa: '11.111.111-1' }), 200);
-  assert.equal(await publico({ nombre: 'Juan Soto', correo: 'juan@otra.cl', rutEmpresa: '33.333.333-3' }), 200);
+  assert.equal(await publico({ nombre: 'Rosa Pérez', correo: 'rosa@empresa-a.cl', empresa: 'Empresa A', rutEmpresa: '11.111.111-1' }), 200);
+  assert.equal(await publico({ nombre: 'Juan Soto', correo: 'juan@otra.cl', empresa: 'Empresa A', rutEmpresa: '33.333.333-3' }), 200);
 
   // Sin aprobar, no puede entrar
   const sinAprobar = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usuario: 'rosa@empresa-a.cl', clave: 'x' }) });
@@ -178,4 +179,45 @@ test('sin cuenta de envío configurada, los correos no salen pero quedan anotado
   const anotado = listarCorreos().find((c) => c.tipo === 'prueba');
   assert.equal(anotado.estado, 'sin_configurar');
   assert.ok(!JSON.stringify(anotado).includes('SECRETA'));
+});
+
+test('crear usuario: el correo es obligatorio (también para el equipo Sisgen) y se anota la bienvenida', async () => {
+  const pedir = await sesion('jefe');
+  const cliente = (await pedir('/api/admin/datos')).json.clientes[0];
+  assert.equal((await pedir('/api/admin/usuarios', 'POST', { usuario: 'sin.correo2', nombre: 'Sin correo', rol: 'admin' })).status, 400);
+  assert.equal((await pedir('/api/admin/usuarios', 'POST', { usuario: 'malo', correo: 'malo@sin-punto', nombre: 'Malo', rol: 'admin' })).status, 400);
+  const a = await pedir('/api/admin/usuarios', 'POST', { usuario: 'ana.sisgen', correo: 'ana@sisgenchile.cl', nombre: 'Ana', rol: 'admin' });
+  assert.equal(a.status, 201);
+  assert.equal(a.json.correo, 'ana@sisgenchile.cl');
+  assert.equal(a.json.correoEnviado, false); // en las pruebas no hay cuenta de envío
+  const c = await pedir('/api/admin/usuarios', 'POST', { correo: 'bienvenida@empresa.cl', nombre: 'Berta Díaz', rol: 'cliente', clienteId: cliente.id });
+  assert.equal(c.status, 201);
+  const { listarCorreos } = await import('../correo.js');
+  const anotado = listarCorreos().find((x) => x.para === 'bienvenida@empresa.cl');
+  assert.equal(anotado.tipo, 'bienvenida');
+  assert.match(anotado.detalle, /Cliente A/);
+  assert.doesNotMatch(anotado.detalle, new RegExp(c.json.claveTemporal)); // la clave temporal nunca queda guardada
+});
+
+test('olvidé mi contraseña: misma respuesta exista o no el correo; al registrado le llega una clave temporal', async () => {
+  const { crearUsuario: crear, buscarUsuario: buscar } = await import('../usuarios.js');
+  const { listarCorreos } = await import('../correo.js');
+  crear({ usuario: 'olvido@empresa.cl', correo: 'olvido@empresa.cl', nombre: 'Olga Vidal', clave: 'ClaveVieja123', rol: 'admin' });
+  const pedir = (correo) => fetch(`${base}/api/auth/recuperar-clave`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo }) });
+  assert.equal((await pedir('no-es-correo')).status, 400);
+  const existe = await pedir('Olvido@Empresa.cl');
+  const noExiste = await pedir('nadie@empresa.cl');
+  assert.equal(existe.status, 200);
+  assert.deepEqual(await existe.json(), await noExiste.json());
+  await new Promise((ok) => setTimeout(ok, 50)); // el correo sale después de responder
+  assert.equal(buscar('olvido@empresa.cl').debe_cambiar_clave, 1); // la vieja ya no sirve: debe crear una nueva
+  const correos = listarCorreos();
+  assert.ok(correos.some((c) => c.para === 'olvido@empresa.cl' && c.tipo === 'recuperar_clave'));
+  assert.ok(correos.some((c) => c.tipo === 'recuperar_clave_soporte'));
+  assert.ok(!correos.some((c) => c.para === 'nadie@empresa.cl'));
+  // Pedirla de nuevo enseguida no cambia la clave otra vez (freno por cuenta)
+  const antes = buscar('olvido@empresa.cl').clave_hash;
+  await pedir('olvido@empresa.cl');
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(buscar('olvido@empresa.cl').clave_hash, antes);
 });

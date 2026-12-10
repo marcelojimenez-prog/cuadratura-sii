@@ -31,7 +31,7 @@ r.get('/razones', (_req, res) => {
     const sucs = sucursalesEstado(e.rut);
     const lecturas = sucs.map((s) => s.ultimaLectura).filter(Boolean).sort();
     return {
-      rut: e.rut, razonSocial: e.razonSocial, esDemo: e.esDemo, clienteId: e.clienteId,
+      rut: e.rut, razonSocial: e.razonSocial, esDemo: e.esDemo, clienteId: e.clienteId, cliente: e.cliente,
       periodo: e.ultimoPeriodoSisgen ?? e.periodos[0] ?? null,
       sucursales: sucs.length, nombresSucursales: sucs.map((s) => s.nombre),
       sucursalesDesactualizadas: sucs.filter((s) => s.desactualizada).length,
@@ -266,23 +266,33 @@ r.put('/empresas/:rut/cliente', (req, res) => {
 });
 
 // ---------- Usuarios ----------
-/** Crea un usuario y devuelve su clave temporal (se muestra una sola vez en el panel). */
-r.post('/usuarios', (req, res) => {
+/**
+ * Crea un usuario, le envía el correo de bienvenida (cliente o razones sociales a las que tiene acceso,
+ * usuario para entrar y clave temporal) y devuelve la clave (se muestra una sola vez en el panel).
+ * El correo es obligatorio para todos: es adonde llega la bienvenida y los avisos del portal.
+ */
+r.post('/usuarios', async (req, res) => {
   const { nombre, rol, clienteId } = req.body ?? {};
   if (!['admin', 'cliente'].includes(rol)) return error(res, 400, 'Rol no válido');
   if (!String(nombre ?? '').trim()) return error(res, 400, 'Ingresa el nombre');
-  const correo = String(req.body?.correo ?? '').trim().toLowerCase() || null;
-  // Usuarios de cliente: su correo es su usuario (y adonde llegan los avisos). Equipo Sisgen: usuario libre, correo opcional
+  const correo = String(req.body?.correo ?? '').trim().toLowerCase();
+  if (!esCorreo(correo)) return error(res, 400, 'Ingresa un correo válido (ej: nombre@empresa.cl): ahí le llegará su clave temporal');
+  // Usuarios de cliente: su correo es su usuario. Equipo Sisgen: usuario libre (y el correo para los avisos)
   const usuario = rol === 'cliente' ? correo : String(req.body?.usuario ?? '').trim();
-  if (rol === 'cliente' && !esCorreo(correo ?? '')) return error(res, 400, 'Ingresa un correo válido: será su usuario para entrar');
   if (rol === 'admin' && !/^[a-zA-Z0-9._-]{3,40}$/.test(usuario)) return error(res, 400, 'Usuario: 3 a 40 caracteres (letras, números, punto, guion)');
-  if (correo && !esCorreo(correo)) return error(res, 400, 'Correo no válido');
-  if (buscarUsuario(usuario) || (correo && correoEnUso(correo))) return error(res, 409, 'Ese usuario o correo ya existe');
+  if (buscarUsuario(usuario) || correoEnUso(correo)) return error(res, 409, 'Ese usuario o correo ya existe');
   const cid = rol === 'cliente' ? id(clienteId) : null;
-  if (rol === 'cliente' && (!cid || !buscarCliente(cid))) return error(res, 400, 'Elige el cliente del usuario');
+  const cliente = cid ? buscarCliente(cid) : null;
+  if (rol === 'cliente' && !cliente) return error(res, 400, 'Elige el cliente del usuario');
   const clave = claveTemporal();
   const u = crearUsuario({ usuario, nombre: String(nombre).trim(), clave, rol, clienteId: cid, correo });
-  res.status(201).json({ id: u.id, usuario: u.usuario, claveTemporal: clave });
+  const razones = cliente
+    ? getDb().prepare('SELECT razon_social FROM empresas WHERE cliente_id = ? ORDER BY razon_social').all(cid).map((e) => e.razon_social)
+    : [];
+  const envio = await enviarBienvenida({
+    correo, nombre: u.nombre, clave, usuario: u.usuario, cliente: cliente?.nombre ?? null, razones, creadoPorSisgen: true,
+  });
+  res.status(201).json({ id: u.id, usuario: u.usuario, claveTemporal: clave, correo, correoEnviado: envio.enviado });
 });
 
 r.patch('/usuarios/:id', (req, res) => {

@@ -1,9 +1,10 @@
 // Inicio y cierre de sesión. La sesión viaja en una cookie HttpOnly (el navegador no la expone a JS).
 import { Router } from 'express';
-import { iniciarSesion, usuarioDeSesion, cerrarSesion, cambiarClavePropia, marcarInduccionVista, HORAS_SESION } from '../usuarios.js';
-import { problemaClave } from '../lib/auth/claves.js';
+import { iniciarSesion, usuarioDeSesion, cerrarSesion, cambiarClavePropia, marcarInduccionVista, HORAS_SESION, fijarClave } from '../usuarios.js';
+import { problemaClave, claveTemporal } from '../lib/auth/claves.js';
+import { getDb } from '../db.js';
 import { esCorreo } from '../usuarios.js';
-import { guardarSolicitud, rutValido, avisarSolicitudASoporte, solicitudesActivas } from '../solicitudes.js';
+import { guardarSolicitud, rutValido, avisarSolicitudASoporte, solicitudesActivas, enviarRecuperacion } from '../solicitudes.js';
 
 export const COOKIE = 'cs_sesion';
 
@@ -94,15 +95,41 @@ r.post('/solicitar-acceso', (req, res) => {
   const correo = texto(req.body?.correo, 120).toLowerCase();
   const telefono = texto(req.body?.telefono, 30) || null;
   const rut = rutValido(req.body?.rutEmpresa);
+  const empresaNombre = texto(req.body?.empresa, 120);
   if (nombre.length < 3) return res.status(400).json({ error: 'Ingresa tu nombre' });
-  if (!esCorreo(correo)) return res.status(400).json({ error: 'Ingresa un correo válido' });
+  if (!esCorreo(correo)) return res.status(400).json({ error: 'Ingresa un correo válido (ej: nombre@empresa.cl)' });
+  if (empresaNombre.length < 2) return res.status(400).json({ error: 'Ingresa el nombre de la empresa' });
   if (!rut) return res.status(400).json({ error: 'El RUT de la empresa no es válido' });
   previas.push(ahora);
   solicitudesPorIp.set(ip, previas);
-  const g = guardarSolicitud({ nombre, correo, rutEmpresa: rut, telefono, ip });
+  const g = guardarSolicitud({ nombre, correo, rutEmpresa: rut, empresaNombre, telefono, ip });
   // Aviso a soporte solo de las nuevas (si la persona repite la solicitud, no se vuelve a avisar)
   if (g.nueva) avisarSolicitudASoporte(g.id).catch(() => {});
   res.json({ ok: true });
+});
+
+// "Olvidé mi contraseña": público, con freno por IP y por cuenta. La respuesta es siempre la misma (exista o no
+// el correo) y el correo sale después de responder, para que nadie pueda averiguar qué correos están registrados.
+const recuperacionesPorIp = new Map();
+const ultimaRecuperacion = new Map(); // id de usuario -> cuándo se le envió la última
+const MAX_RECUPERACIONES_IP = 5, VENTANA_RECUPERACION_MS = 60 * 60000, ESPERA_POR_CUENTA_MS = 10 * 60000;
+r.post('/recuperar-clave', (req, res) => {
+  const ip = ipDe(req);
+  const ahora = Date.now();
+  const previas = (recuperacionesPorIp.get(ip) ?? []).filter((t) => ahora - t < VENTANA_RECUPERACION_MS);
+  if (previas.length >= MAX_RECUPERACIONES_IP) return res.status(429).json({ error: 'Demasiados intentos. Inténtalo más tarde.' });
+  const correo = String(req.body?.correo ?? '').trim().toLowerCase().slice(0, 120);
+  if (!esCorreo(correo)) return res.status(400).json({ error: 'Ingresa un correo válido (ej: nombre@empresa.cl)' });
+  previas.push(ahora);
+  recuperacionesPorIp.set(ip, previas);
+  res.json({ ok: true });
+
+  const u = getDb().prepare('SELECT id, usuario, nombre, correo FROM usuarios WHERE activo = 1 AND (correo = ? OR usuario = ?) LIMIT 1').get(correo, correo);
+  if (!u || ahora - (ultimaRecuperacion.get(u.id) ?? 0) < ESPERA_POR_CUENTA_MS) return;
+  ultimaRecuperacion.set(u.id, ahora);
+  const clave = claveTemporal();
+  fijarClave(u.id, clave, { temporal: true });
+  enviarRecuperacion({ correo: u.correo ?? correo, nombre: u.nombre, usuario: u.usuario, clave, ip }).catch(() => {});
 });
 
 r.post('/logout', (req, res) => {
