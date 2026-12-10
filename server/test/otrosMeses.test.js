@@ -104,4 +104,9 @@ test('detallarOtroMes: usa el mes, fecha y sucursal de Sisgen, no la fecha del X
   assert.equal(a.sucursal, 'Centro');
   assert.equal(a.monto, 175);
   assert.match(a.motivo, /ventas de octubre 2026, con fechas del 30-10-2026 al 31-10-2026\. El XML se generó el 01-11-2026: no faltan/);
+  assert.equal(a.explicado, true); // todos en Sisgen: no se muestra como alerta
+  const parcial = detallarOtroMes({ codigo: 'FOLIO_OTRO_MES', tipoSii: 61, folio: 10, folioHasta: 12, fechaDesde: '2026-11-01' },
+    [{ periodo: '2026-10', folio: 10, fecha: '2026-10-30', total: 100, sucursal: 'Centro' }]);
+  assert.equal(parcial.explicado, false);
+  assert.equal(detallarOtroMes({ codigo: 'FOLIO_OTRO_MES', tipoSii: 61, folio: 10, fechaDesde: '2026-11-01' }, []).explicado, undefined);
 });
