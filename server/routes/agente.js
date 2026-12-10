@@ -13,7 +13,7 @@ import { rangosCaf, blancosSinRespaldo, guardarRespaldos } from '../db.js';
 import { armarRespaldo, armarDesdeDt } from '../lib/sisgen/respaldo.js';
 import { consultarAhora } from '../programador.js';
 import { registrarCorreccion, registrarReenvio, mesesUrgentes, mesRecibido } from '../correcciones.js';
-import { actualizacionPara, archivoActualizacion, publicaciones } from '../actualizaciones.js';
+import { actualizacionPara, archivoActualizacion, publicaciones, listoParaActualizar } from '../actualizaciones.js';
 
 const r = Router();
 const archivoPedidoCarpeta = (id) => path.join(RAIZ, 'data', 'agentes', `carpeta-${id}.json`);
@@ -55,7 +55,7 @@ r.post('/hola', conErrores((req, res) => {
   anotarCertificadoAgente(agente.id, req.body?.certificado);
   // Meses cuyas ventas debe enviar el agente: según la vigencia de los folios de facturas y notas
   res.json({ ok: true, rut: agente.rut, sucursal: agente.sucursal, intervaloSegundos: 30, mesesVentas: mesesACuadrar(rangosCaf(agente.rut)),
-    actualizacion: actualizacionPara(agente.id, version),
+    actualizacion: listoParaActualizar(agente.id) ? actualizacionPara(agente.id, version) : null,
     // Documentos en blanco que el agente debe buscar en la carpeta backup de Sisgen
     respaldosPendientes: agente.sucursal_id ? blancosSinRespaldo(agente.sucursal_id, 100) : [],
     // Meses con documentos corregidos: el agente los reenvía al momento

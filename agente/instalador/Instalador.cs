@@ -48,6 +48,7 @@ namespace SisgenAgente
 
         public static void DetenerServicio()
         {
+            Vigilante.Pausar(); // que no lo vuelva a iniciar mientras se reemplazan los archivos (el agente la reactiva al partir)
             try
             {
                 using (var s = new ServiceController(Servicio))
@@ -684,6 +685,7 @@ namespace SisgenAgente
             {
                 Instalador.DetenerServicio();
                 Instalador.Sc("delete " + Instalador.Servicio);
+                Vigilante.Quitar();
                 try { using (var run = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) if (run != null) run.DeleteValue("AvisoFoliosSisgen", false); } catch { }
                 foreach (var p in Process.GetProcessesByName("AvisoFolios")) try { p.Kill(); } catch { }
                 Thread.Sleep(1500);

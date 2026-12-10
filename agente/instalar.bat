@@ -20,6 +20,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+schtasks /Change /TN "Agente Sisgen (vigilante)" /DISABLE >nul 2>&1
 sc query SisgenAgente >nul 2>&1 && (
   sc stop SisgenAgente >nul 2>&1
   timeout /t 3 /nobreak >nul

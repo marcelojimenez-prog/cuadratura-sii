@@ -55,6 +55,20 @@ export function actualizacionPara(agenteId, versionAgente, manifiesto = publicac
   return { version: manifiesto.version, sha256: manifiesto.sha256, firma: manifiesto.firma };
 }
 
+// La actualización se ofrece recién cuando el agente lleva 5 minutos conectado sin cortes: al partir es cuando
+// más trabaja (envía lo pendiente), y los agentes hasta la 1.8.0 se reinician con "net stop" + "net start", que
+// falla si el agente tarda en detenerse (el servicio quedaba detenido).
+const MINUTOS_CONECTADO = 5, MINUTOS_CORTE = 3;
+const conexiones = new Map();
+
+/** Se llama en cada saludo del agente; dice si ya está tranquilo para actualizarse. */
+export function listoParaActualizar(agenteId, ahora = Date.now()) {
+  const c = conexiones.get(agenteId);
+  if (!c || ahora - c.ultimo > MINUTOS_CORTE * 60000) conexiones.set(agenteId, { desde: ahora, ultimo: ahora });
+  else c.ultimo = ahora;
+  return ahora - conexiones.get(agenteId).desde >= MINUTOS_CONECTADO * 60000;
+}
+
 /** El .exe de una publicación (o null si falta). */
 export function archivoActualizacion(manifiesto) {
   if (!manifiesto?.archivo) return null;

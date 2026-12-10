@@ -17,7 +17,7 @@ namespace SisgenAgente
 {
     public static class Program
     {
-        public const string Version = "1.8.0";
+        public const string Version = "1.8.1";
         public static readonly string Carpeta = AppDomain.CurrentDomain.BaseDirectory;
 
         public static int Main(string[] args)
@@ -150,6 +150,8 @@ namespace SisgenAgente
 
         protected override void OnStart(string[] args)
         {
+            // Que el servicio no quede detenido (tarea vigilante y recuperación ante fallas), sin demorar el arranque
+            ThreadPool.QueueUserWorkItem(_ => Vigilante.Asegurar());
             var cfg = Config.Cargar(Path.Combine(Program.Carpeta, "agente.ini"));
             if (cfg.SoloFolios) { soloFolios = new CicloFolios(cfg); soloFolios.Iniciar(); return; }
             Actualizador.Habilitado = true;
