@@ -20,6 +20,14 @@ Instalacion (recomendada)
 3. Siguiente -> elige la carpeta de Sisgen (se detecta sola) -> pega la llave -> Instalar.
    Para actualizar o desinstalar, vuelve a ejecutar InstalarAgenteSisgen.exe.
 
+Equipo con varias razones sociales
+----------------------------------
+Un solo agente las atiende a todas (no se instala otro servicio). En el paso "Carpeta de Sisgen" marca
+tambien las otras razones sociales del equipo. Si el agente ya estaba instalado, vuelve a ejecutar el
+instalador y elige "Agregar otra razon social de este equipo". Se usa la misma llave.
+Cada una queda en empresas\<RUT>.ini y aparece por separado en "Agentes instalados" del portal.
+Todas deben ser del mismo cliente del portal. Para quitar una: desactivala en el portal y borra su .ini.
+
 Instalacion manual (alternativa)
 --------------------------------
 1. En el portal: ficha del cliente -> sucursal -> "Conectar agente". Copia la llave (se muestra una vez).

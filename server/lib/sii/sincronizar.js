@@ -11,16 +11,34 @@ import {
   boletasReenviadas,
 } from '../../db.js';
 import { intentosSinTimbre } from '../cuadratura/motor.js';
+import { calcularCuadratura } from '../cuadratura/resumen.js';
 import { verificarBoletas, requiereBarrido } from './verificacionBoletas.js';
 import { huecosCaf, detectarFoliosExternos, existenciaDesdeCodigo } from './foliosExternos.js';
 import { estadoDesdeApi } from './boletas.js';
 import { estadoDesdeQuery } from './estadoDte.js';
+
+// Boletas nuevas con problema que se verifican como máximo por consulta (las demás siguen en la próxima)
+const MAX_MOSTRADAS = 500;
+
+/**
+ * Boletas que el portal muestra como no recibidas, rechazadas o sin XML por lo que informó Sisgen (p. ej. sin
+ * Track ID) y que aún no se le han preguntado al SII: si se republicaron, el SII ya las tiene y la alerta se va.
+ */
+function boletasMostradasConProblema(rut, periodo) {
+  return calcularCuadratura(rut, periodo).documentos
+    .filter((d) => [39, 41].includes(d.tipoSii) && d.tipoSisgen && !d.consultadoEn
+      && (d.estado === 'FALTA_EN_SII' || d.estado === 'RECHAZADO' || d.sinXml))
+    .slice(0, MAX_MOSTRADAS)
+    .map((d) => ({ tipo_sii: d.tipoSii, folio: d.folio, fecha: d.fecha, total: d.montoSisgen, rut_receptor: d.rutReceptor,
+      sin_xml: d.sinXml ? 1 : 0, sucursal: d.sucursal }));
+}
 
 /**
  * @param {{ rut, razonSocial }} emp
  * @param {string} periodo YYYY-MM
  * @param {{ rcvResumen, rcvDetalle, estadoBoleta }} cliente
  * @param {(m:string)=>void} [log]
+ * @returns {Promise<{ verificadas:number, conProblema:number, sinRespuesta:number }>} boletas con problema preguntadas una por una
  */
 export async function sincronizarEmpresa(emp, periodo, cliente, log = console.log, { barrido = true } = {}) {
   guardarEmpresa({ rut: emp.rut, razonSocial: emp.razonSocial });
@@ -89,14 +107,19 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
   const borradas = borrarConsultasDeIntentos(emp.rut, periodo, intentos);
   if (intentos.length) log(`  · ${intentos.length} intento(s) con folio de otra sucursal sin timbrar: no se consultan` + (borradas ? ` (${borradas} respuesta(s) anterior(es) borrada(s))` : ''));
 
-  // 1) Sospechosas (sin XML o en blanco), las que ya tenían problema en una consulta anterior y las recién
-  //    republicadas en Sisgen (así el portal muestra al momento si el SII ya las aceptó)
-  const previas = [...boletasConProblemaApi(emp.rut, periodo), ...boletasReenviadas(emp.rut, periodo)].filter((b) => !esIntento(b));
+  // 1) Sospechosas (sin XML o en blanco), las que ya tenían problema en una consulta anterior, las recién
+  //    republicadas en Sisgen y las que el portal muestra con problema (así se ve al momento si el SII ya las aceptó)
+  const previas = [...boletasConProblemaApi(emp.rut, periodo), ...boletasReenviadas(emp.rut, periodo),
+    ...boletasMostradasConProblema(emp.rut, periodo)].filter((b) => !esIntento(b));
   const marcadas = new Set(previas.map((b) => `${b.tipo_sii}-${b.folio}`));
   const sospechosas = [...new Map([...boletasSospechosas(emp.rut, periodo).filter((b) => !esIntento(b)), ...previas]
     .map((b) => [`${b.tipo_sii}-${b.folio}`, b])).values()];
+  const resultado = { verificadas: sospechosas.length, conProblema: 0, sinRespuesta: 0 };
   if (sospechosas.length) {
-    const conProblema = guardarResultados(await verificarBoletas(sospechosas, consultar), marcadas);
+    const respuestas = await verificarBoletas(sospechosas, consultar);
+    const conProblema = guardarResultados(respuestas, marcadas);
+    resultado.conProblema = conProblema.length;
+    resultado.sinRespuesta = respuestas.filter((x) => !x.codigo).length;
     log(`  ✓ API boletas: ${sospechosas.length} sospechosas verificadas, ${conProblema.length} con problema`);
   }
 
@@ -151,6 +174,7 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
   }
 
   await consultarEstadoDocumentos(emp, periodo, resumen, cliente, log);
+  return resultado;
 }
 
 // Boletas (y boletas no electrónicas) se verifican en su propia API; el resto se consulta con QueryEstDte

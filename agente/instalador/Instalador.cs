@@ -140,6 +140,21 @@ namespace SisgenAgente
             get { return System.Text.RegularExpressions.Regex.IsMatch(Raiz, @"back\s*up|respaldo|copia|\bold\b|antiguo|\d{2}-\d{2}-\d{2}", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
         }
 
+        bool leida;
+        public Dictionary<string, object> Empresa;
+        /// <summary>RUT, razón social y sucursal de empres.dbf (null si no se puede leer o no tiene RUT).</summary>
+        public Dictionary<string, object> LeerEmpresa()
+        {
+            if (leida) return Empresa;
+            leida = true;
+            try { Empresa = Ventas.Empresa(new Config { CarpetaDatos = Datos }); } catch { }
+            if (Empresa != null && string.IsNullOrEmpty(Empresa["rut"] as string)) Empresa = null;
+            return Empresa;
+        }
+
+        public string Identidad { get { return ProcesosCompartidos.Normalizar(Empresa["rut"] as string) + "|" + Convert.ToString(Empresa["nombreSistema"]).Trim().ToUpperInvariant(); } }
+        public string ConEmpresa { get { return Empresa["razonSocial"] + " · " + Empresa["nombreSistema"] + " (" + Empresa["rut"] + ")  —  " + this; } }
+
         public override string ToString()
         {
             string d = Path.GetFileName(Datos);
@@ -160,11 +175,15 @@ namespace SisgenAgente
         readonly Button cancelar = new Button { Text = "Cancelar", Width = 95, Height = 30 };
         int paso;
         bool actualizar;
+        bool agregar; // ya instalado: sumar razones sociales de este equipo
 
         // Datos que se van completando
         Candidato candidato;
         string llave, portal = Instalador.PortalPorDefecto, conectadoComo;
         Dictionary<string, object> empresa;
+        // Otras razones sociales de este equipo que también atenderá el agente
+        List<Candidato> adicionales = new List<Candidato>();
+        CheckedListBox lstAdicionales;
 
         // Folios
         bool folios;
@@ -185,7 +204,7 @@ namespace SisgenAgente
         public Asistente()
         {
             Text = "Instalar Agente Sisgen " + Program.Version;
-            Size = new Size(640, 470);
+            Size = new Size(640, 560);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -211,7 +230,7 @@ namespace SisgenAgente
             Controls.Add(cabecera);
             AcceptButton = siguiente;
             cancelar.Click += (s, e) => Close();
-            atras.Click += (s, e) => Mostrar(paso == 3 && actualizar ? 0 : paso == 5 && !folios ? 3 : paso - 1);
+            atras.Click += (s, e) => Mostrar(paso == 5 && agregar ? 1 : paso == 3 && actualizar ? 0 : paso == 5 && !folios ? 3 : paso - 1);
             siguiente.Click += (s, e) => Avanzar();
             Mostrar(0);
         }
@@ -266,14 +285,17 @@ namespace SisgenAgente
             if (Instalador.Instalado())
             {
                 var rbAct = new RadioButton { Text = "Actualizar el agente (mantiene la configuración actual)", Width = 560, Checked = true };
+                var rbAgr = new RadioButton { Text = "Agregar otra razón social de este equipo", Width = 560 };
                 var rbDes = new RadioButton { Text = "Desinstalar el agente de este equipo", Width = 560 };
                 Poner(Titulo("El Agente Sisgen ya está instalado"),
-                      Texto("¿Qué quieres hacer?", 26), rbAct, rbDes);
+                      Texto("¿Qué quieres hacer?", 26), rbAct, rbAgr, rbDes);
                 siguiente.Text = "Siguiente >";
                 siguiente.Tag = new Func<bool>(() =>
                 {
                     if (rbDes.Checked) { Desinstalar(); return false; }
                     actualizar = true;
+                    agregar = rbAgr.Checked;
+                    adicionales.Clear();
                     // Lo que ya está configurado (para el paso de folios)
                     var ini = LeerIni();
                     string v;
@@ -285,6 +307,8 @@ namespace SisgenAgente
                         foreach (var par in v.Split(';')) { var p = par.Split(':'); long n; if (p.Length == 2 && long.TryParse(p[1], out n)) avisos[p[0].Trim()] = n; }
                     if (ini.TryGetValue("foliosSisgen", out v)) carpetasFolios = v.Split(';').Select(x => x.Trim().TrimEnd('\\')).Where(x => x.Length > 0).ToList();
                     llave = ini.TryGetValue("llave", out v) ? v : null;
+                    if (ini.TryGetValue("portal", out v) && v.Length > 0 && v.IndexOf("devtunnels.ms", StringComparison.OrdinalIgnoreCase) < 0) portal = v.TrimEnd('/');
+                    if (agregar && string.IsNullOrEmpty(llave)) { Aviso("Este agente está instalado solo para folios, sin conexión al portal. Desinstálalo e instálalo de nuevo con la llave del portal."); return false; }
                     if (candidato == null) { Aviso("No se pudo leer la carpeta de Sisgen de la configuración actual (agente.ini)."); return false; }
                     return true;
                 });
@@ -300,8 +324,98 @@ namespace SisgenAgente
             siguiente.Tag = null;
         }
 
+        /// <summary>Carpetas de datos que el agente instalado ya lee (agente.ini y carpeta "empresas").</summary>
+        static HashSet<string> DatosConfigurados()
+        {
+            var r = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var archivos = new List<string> { Path.Combine(Instalador.Destino, "agente.ini") };
+            string carpeta = Path.Combine(Instalador.Destino, "empresas");
+            if (Directory.Exists(carpeta)) archivos.AddRange(Directory.GetFiles(carpeta, "*.ini"));
+            foreach (var a in archivos)
+            {
+                var ini = LeerIni(a);
+                string v;
+                if (ini.TryGetValue("datos", out v) && v.Length > 0) r.Add(v.TrimEnd('\\'));
+                else if (ini.TryGetValue("sisgen", out v) && v.Length > 0) r.Add(Path.Combine(v.TrimEnd('\\'), "datos"));
+            }
+            return r;
+        }
+
+        /// <summary>Lista para marcar las demás razones sociales del equipo (sin las que no se pueden leer).</summary>
+        void LlenarAdicionales(IEnumerable<Candidato> candidatos, Candidato principal)
+        {
+            var marcadas = lstAdicionales.CheckedItems.Cast<Candidato>().Concat(adicionales).Select(c => c.Datos).ToList();
+            lstAdicionales.Items.Clear();
+            foreach (var c in candidatos)
+                if (c.LeerEmpresa() != null && (principal == null || !c.Datos.Equals(principal.Datos, StringComparison.OrdinalIgnoreCase)))
+                    lstAdicionales.Items.Add(c, marcadas.Contains(c.Datos));
+        }
+
+        /// <summary>Toma las marcadas. Dos carpetas con el mismo RUT y sucursal son copias: solo se acepta una.</summary>
+        bool TomarAdicionales(Candidato principal)
+        {
+            var lista = lstAdicionales.CheckedItems.Cast<Candidato>().ToList();
+            var vistas = new HashSet<string>();
+            foreach (var c in new[] { principal }.Concat(lista))
+                if (!vistas.Add(c.Identidad))
+                {
+                    Aviso("\"" + c.Empresa["razonSocial"] + "\" (sucursal " + c.Empresa["nombreSistema"] + ") está marcada más de una vez.\n\nUna de las carpetas debe ser una copia o un respaldo: deja marcada solo la que está en uso.");
+                    return false;
+                }
+            adicionales = lista;
+            return true;
+        }
+
+        void PasoAgregar()
+        {
+            lstAdicionales = new CheckedListBox { Width = 570, Height = 190, CheckOnClick = true, HorizontalScrollbar = true, FormattingEnabled = true };
+            lstAdicionales.Format += (s, e) => e.Value = ((Candidato)e.ListItem).ConEmpresa;
+            Cursor = Cursors.WaitCursor;
+            var ya = DatosConfigurados();
+            var todas = Instalador.CarpetasSisgen().Where(c => !ya.Contains(c.Datos)).ToList();
+            LlenarAdicionales(todas, null);
+            candidato.LeerEmpresa();
+            Cursor = Cursors.Default;
+            var buscar = new Button { Text = "Otra carpeta…", Width = 110, Height = 28 };
+            buscar.Click += (s, e) =>
+            {
+                var nuevas = ElegirCarpeta();
+                if (nuevas == null) return;
+                todas.AddRange(nuevas.Where(n => !ya.Contains(n.Datos) && !todas.Any(t => t.Datos.Equals(n.Datos, StringComparison.OrdinalIgnoreCase))));
+                LlenarAdicionales(todas, null);
+            };
+            Poner(Titulo("Agregar razones sociales"),
+                  Texto(lstAdicionales.Items.Count == 0
+                      ? "No se encontraron otras razones sociales en este equipo. Si están en otra carpeta, búscala."
+                      : "Marca las razones sociales que también quieres ver en el portal. No necesitas otra llave.", 24),
+                  lstAdicionales, buscar);
+            siguiente.Tag = new Func<bool>(() =>
+            {
+                if (lstAdicionales.CheckedItems.Count == 0) { Aviso("Marca al menos una razón social."); return false; }
+                if (candidato.Empresa == null) { Aviso("No se pudo leer la carpeta de Sisgen que ya usa el agente: " + candidato.Datos); return false; }
+                return TomarAdicionales(candidato);
+            });
+        }
+
+        /// <summary>Ventana para elegir una carpeta de Sisgen que no se encontró sola. null si se cancela o no sirve.</summary>
+        List<Candidato> ElegirCarpeta()
+        {
+            using (var d = new FolderBrowserDialog { Description = "Elige la carpeta de Sisgen (la que contiene \"procesos\" y \"datos\"), o directamente su carpeta de datos" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return null;
+                var encontrados = Instalador.Candidatos(d.SelectedPath);
+                // También se acepta elegir directamente la carpeta de datos
+                if (encontrados.Count == 0 && File.Exists(Path.Combine(d.SelectedPath, "empres.dbf")))
+                    encontrados.Add(new Candidato { Raiz = Path.GetDirectoryName(d.SelectedPath), Datos = d.SelectedPath });
+                if (encontrados.Count > 0) return encontrados;
+                Aviso("En esa carpeta no hay una instalación de Sisgen (falta \"procesos\" o \"datos\\empres.dbf\").");
+                return null;
+            }
+        }
+
         void PasoCarpeta()
         {
+            if (agregar) { PasoAgregar(); return; }
             cboCarpeta = new ComboBox { Width = 440, DropDownStyle = ComboBoxStyle.DropDownList };
             var buscar = new Button { Text = "Otra carpeta…", Width = 110, Height = 28 };
             var fila = new Panel { Width = 570, Height = 30 };
@@ -320,30 +434,32 @@ namespace SisgenAgente
             else if (cboCarpeta.Items.Count > 0) cboCarpeta.SelectedIndex = 0;
             buscar.Click += (s, e) =>
             {
-                using (var d = new FolderBrowserDialog { Description = "Elige la carpeta de Sisgen (la que contiene \"procesos\" y \"datos\"), o directamente su carpeta de datos" })
-                {
-                    if (d.ShowDialog(this) != DialogResult.OK) return;
-                    var encontrados = Instalador.Candidatos(d.SelectedPath);
-                    // También se acepta elegir directamente la carpeta de datos
-                    if (encontrados.Count == 0 && File.Exists(Path.Combine(d.SelectedPath, "empres.dbf")))
-                        encontrados.Add(new Candidato { Raiz = Path.GetDirectoryName(d.SelectedPath), Datos = d.SelectedPath });
-                    if (encontrados.Count == 0) { Aviso("En esa carpeta no hay una instalación de Sisgen (falta \"procesos\" o \"datos\\empres.dbf\")."); return; }
-                    foreach (var c in encontrados) cboCarpeta.Items.Add(c);
-                    cboCarpeta.SelectedItem = encontrados[0];
-                }
+                var encontrados = ElegirCarpeta();
+                if (encontrados == null) return;
+                foreach (var c in encontrados) cboCarpeta.Items.Add(c);
+                cboCarpeta.SelectedItem = encontrados[0];
             };
-            cboCarpeta.SelectedIndexChanged += (s, e) => LeerEmpresa();
+            lstAdicionales = new CheckedListBox { Width = 570, Height = 110, CheckOnClick = true, HorizontalScrollbar = true, FormattingEnabled = true };
+            lstAdicionales.Format += (s, e) => e.Value = ((Candidato)e.ListItem).ConEmpresa;
+            var lblOtras = Texto("¿Este equipo tiene otras razones sociales? Marca las que también quieres ver en el portal:", 22);
+            Action otras = () =>
+            {
+                LlenarAdicionales(cboCarpeta.Items.Cast<Candidato>(), cboCarpeta.SelectedItem as Candidato);
+                lblOtras.Visible = lstAdicionales.Visible = lstAdicionales.Items.Count > 0;
+            };
+            cboCarpeta.SelectedIndexChanged += (s, e) => { LeerEmpresa(); otras(); };
             Poner(Titulo("Carpeta de Sisgen"),
                   Texto(cboCarpeta.Items.Count == 0
                       ? "No se encontró Sisgen automáticamente. Presiona \"Otra carpeta…\" y elige la carpeta donde está instalado."
                       : "Se encontró Sisgen en este equipo. Revisa que la razón social y la sucursal sean las correctas.", 40),
-                  fila, lblEmpresa);
+                  fila, lblEmpresa, lblOtras, lstAdicionales);
             LeerEmpresa();
+            otras();
             siguiente.Tag = new Func<bool>(() =>
             {
                 if (empresa == null) { Aviso("Elige la carpeta de Sisgen de esta sucursal."); return false; }
                 candidato = (Candidato)cboCarpeta.SelectedItem;
-                return true;
+                return TomarAdicionales(candidato);
             });
         }
 
@@ -351,8 +467,7 @@ namespace SisgenAgente
         {
             empresa = null;
             var c = cboCarpeta.SelectedItem as Candidato;
-            try { if (c != null) empresa = Ventas.Empresa(new Config { CarpetaDatos = c.Datos }); }
-            catch { }
+            if (c != null) empresa = c.LeerEmpresa();
             lblEmpresa.Text = empresa == null ? "" :
                 "✓ " + empresa["razonSocial"] + "   (RUT " + empresa["rut"] + ")\n   Sucursal: " + empresa["nombreSistema"];
         }
@@ -372,6 +487,7 @@ namespace SisgenAgente
             {
                 llave = txtLlave.Text.Trim();
                 portal = txtPortal.Text.Trim().TrimEnd('/');
+                if (llave.Length == 0 && adicionales.Count > 0) { Aviso("Para agregar otras razones sociales se necesita la llave del portal."); return false; }
                 if (llave.Length == 0) { conectadoComo = null; return true; } // solo folios (se exige activarlos en el paso siguiente)
                 if (!llave.StartsWith("sga_")) { Aviso("La llave debe empezar con sga_. Cópiala completa desde el portal."); return false; }
                 lblEstado.ForeColor = Gris;
@@ -495,7 +611,7 @@ namespace SisgenAgente
             // Revisión del cliente antes de activar los folios: solo lee (las pruebas se hacen en una copia temporal)
             var revision = new List<string>();
             bool problemas = false;
-            if (folios)
+            if (folios && !agregar)
             {
                 Cursor = Cursors.WaitCursor;
                 foreach (var c in carpetasFolios)
@@ -513,16 +629,23 @@ namespace SisgenAgente
                                      Text = string.Join("\r\n", revision), ForeColor = problemas ? Color.Firebrick : Negro };
             var controles = new List<Control> {
                 Titulo(problemas ? "Revisión del cliente: hay problemas" : "Listo para instalar"),
-                Texto(actualizar ? "Se actualizará el Agente Sisgen manteniendo su configuración." :
+                Texto(agregar ? "Se agregarán razones sociales a este agente. Lo ya configurado no cambia." :
+                      actualizar ? "Se actualizará el Agente Sisgen manteniendo su configuración." :
                       conectadoComo != null ? "Conectado al portal como: " + conectadoComo : "Sin portal: solo folios.", 22),
                 Texto("Folios:  " + (folios ? "sí" + (produccion ? "  ·  REALES (producción)" : "  ·  solo certificación") : "no") +
                       "     ·     Se instala en:  " + Instalador.Destino, 22) };
-            if (folios)
+            if (folios && !agregar)
             {
                 controles.Add(Texto(problemas
                     ? "Con estos problemas el agente no podría cargar folios en Sisgen. Envía esta lista a soporte, o vuelve atrás y desactiva los folios."
                     : "Revisión del cliente (solo lectura, no se cambió nada):", problemas ? 40 : 20));
                 controles.Add(caja);
+            }
+            if (adicionales.Count > 0)
+            {
+                controles.Add(Texto(agregar ? "Razones sociales que se agregan:" : "También atenderá:", 20));
+                controles.Add(new TextBox { Multiline = true, ReadOnly = true, Width = 570, Height = folios && !agregar ? 60 : 130, ScrollBars = ScrollBars.Vertical, BackColor = Color.White,
+                                            Text = string.Join("\r\n", adicionales.Select(c => c.ConEmpresa)) });
             }
             Poner(controles.ToArray());
             siguiente.Text = "Instalar";
@@ -547,6 +670,7 @@ namespace SisgenAgente
                     cancelar.Enabled = true;
                     cancelar.Text = "Cerrar";
                     ((Label)cuerpo.Controls[0]).Text = ok ? "Instalación terminada" : "La instalación no se completó";
+                    if (ok && sinAgregar > 0) ((Label)cuerpo.Controls[0]).Text = "Instalación terminada, con avisos";
                     if (ok && !string.IsNullOrEmpty(llave)) Linea("\r\nListo. En el portal, esta sucursal aparecerá como \"Agente en línea\".\r\n" +
                                   "Los primeros minutos el agente envía las ventas del mes anterior y del actual.");
                     if (ok && folios) Linea("\r\nAviso de folios: en los demás equipos, abre una vez AvisoFolios.exe desde la carpeta " +
@@ -554,6 +678,37 @@ namespace SisgenAgente
                 }));
             }) { IsBackground = true };
             hilo.Start();
+        }
+
+        int sinAgregar; // razones sociales que el portal no aceptó
+
+        /// <summary>
+        /// Registra en el portal cada razón social adicional (con la llave de la primera, sin pedir otra) y guarda su
+        /// configuración en empresas\<RUT>.ini. Si una falla, se avisa y se sigue con las demás.
+        /// </summary>
+        void AgregarEmpresas()
+        {
+            string carpeta = Path.Combine(Instalador.Destino, "empresas");
+            foreach (var c in adicionales)
+            {
+                string nombre = (string)c.Empresa["razonSocial"];
+                try
+                {
+                    Linea("Agregando " + nombre + "…");
+                    var r = new Portal(portal, llave).Enviar("/empresa-adicional", Json.Objeto(new Dictionary<string, object> { { "empresa", c.Empresa } }));
+                    string nueva = r.Ok ? r.Valor("llave") : null;
+                    if (nueva == null)
+                        throw new Exception(r.Estado == 404 ? "el portal aún no tiene esta función; avisa a Sisgen para que lo actualice" : r.Valor("error") ?? ("el portal respondió " + r.Estado));
+                    Directory.CreateDirectory(carpeta);
+                    string rut = new string(((string)c.Empresa["rut"]).Where(x => char.IsLetterOrDigit(x) || x == '-').ToArray());
+                    string ini = Path.Combine(carpeta, rut + ".ini");
+                    for (int n = 2; File.Exists(ini); n++) ini = Path.Combine(carpeta, rut + "_" + n + ".ini"); // otra sucursal del mismo RUT
+                    File.WriteAllText(ini, "# " + nombre + " (creada por el instalador)\r\nllave=" + nueva + "\r\nsisgen=" + c.Raiz + "\r\ndatos=" + c.Datos + "\r\n", new UTF8Encoding(false));
+                    Linea("   ✓ " + r.Valor("sucursal") + " · " + r.Valor("rut"));
+                }
+                catch (Exception e) { sinAgregar++; Linea("   ✗ No se pudo agregar: " + e.Message); }
+            }
+            if (sinAgregar > 0) Linea("Las demás quedaron funcionando. Para reintentar, abre de nuevo este instalador y elige \"Agregar otra razón social\".");
         }
 
         void Instalar()
@@ -576,7 +731,7 @@ namespace SisgenAgente
                 if (produccion) texto += "foliosProduccion=si\r\n";
                 File.WriteAllText(ini, texto, new UTF8Encoding(false));
             }
-            else
+            else if (!agregar)
             {
                 // Actualización: se mantiene todo y solo se reemplazan las líneas de folios
                 Linea("Actualizando la configuración de folios…");
@@ -605,6 +760,7 @@ namespace SisgenAgente
                 }
                 File.WriteAllLines(ini, lineas, new UTF8Encoding(false));
             }
+            AgregarEmpresas();
             // Aviso de folios: en cada carpeta de Sisgen (los equipos lo abren desde ahí) y en este servidor al iniciar sesión
             var avisoBytes = Instalador.Recurso("AvisoFolios.exe");
             var avisoIni = Path.Combine(Instalador.Destino, "agente.ini");
@@ -696,10 +852,11 @@ namespace SisgenAgente
             catch (Exception e) { Aviso("No se pudo desinstalar: " + e.Message); }
         }
 
-        static Dictionary<string, string> LeerIni()
+        static Dictionary<string, string> LeerIni() { return LeerIni(Path.Combine(Instalador.Destino, "agente.ini")); }
+
+        static Dictionary<string, string> LeerIni(string ruta)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string ruta = Path.Combine(Instalador.Destino, "agente.ini");
             if (!File.Exists(ruta)) return d;
             foreach (var l in File.ReadAllLines(ruta))
             {
@@ -717,7 +874,7 @@ namespace SisgenAgente
             if (validar != null && !validar()) return;
             // Al actualizar se saltan carpeta y llave (se mantiene agente.ini)
             // Al actualizar se saltan carpeta y llave, pero se puede revisar/activar folios
-            int siguientePaso = paso == 0 && actualizar ? 3 : paso == 3 && !folios ? 5 : paso + 1;
+            int siguientePaso = paso == 0 && agregar ? 1 : paso == 1 && agregar ? 5 : paso == 0 && actualizar ? 3 : paso == 3 && !folios ? 5 : paso + 1;
             Mostrar(siguientePaso);
         }
 

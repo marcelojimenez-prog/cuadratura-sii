@@ -73,6 +73,30 @@ export function vincularAgente(agente, empresa) {
 }
 
 /**
+ * Equipo con varias razones sociales: un agente ya conectado agrega otra razón social (o sucursal) de su mismo
+ * equipo, sin que haya que generar otra llave a mano. Queda como un agente más, con su propia llave, y siempre
+ * dentro del mismo cliente: nunca toma una razón social de otro cliente ni una sin cliente asignado.
+ * @returns {{ llave, rut, sucursal }}
+ */
+export function agregarEmpresaAgente(agente, empresa) {
+  const d = getDb();
+  const clienteId = d.prepare('SELECT cliente_id FROM empresas WHERE rut = ?').get(agente.rut)?.cliente_id;
+  if (!clienteId) throw conflicto('La razón social de este agente aún no tiene cliente asignado en el portal');
+  const rut = empresa?.rut ? normalizarRut(empresa.rut) : null;
+  if (!rut || !/^\d{7,8}-[\dK]$/.test(rut)) throw conflicto('No se pudo leer el RUT de esa razón social', 400);
+  const existente = d.prepare('SELECT cliente_id FROM empresas WHERE rut = ?').get(rut);
+  if (existente && existente.cliente_id !== clienteId) {
+    throw conflicto(existente.cliente_id ? 'Esa razón social pertenece a otro cliente del portal' : 'Esa razón social aún no tiene cliente asignado en el portal: asígnala primero');
+  }
+  return transaccion(() => {
+    const llave = generarLlaveInstalacion(clienteId);
+    const nuevo = vincularAgente(agentePorLlave(llave), empresa);
+    console.log(`[agente] ${agente.sucursal} (${agente.rut}): agregó la razón social ${nuevo.rut} (${nuevo.sucursal}) de su mismo equipo`);
+    return { llave, rut: nuevo.rut, sucursal: nuevo.sucursal };
+  });
+}
+
+/**
  * Nombre de la sucursal cambiado en Sisgen (EMPNOM de empres.dbf): se renombra la sucursal del portal.
  * Solo cuando el nombre de empres cambia respecto del último informado; así no se pisan los nombres que se
  * pusieron a mano en el portal (p. ej. "Exposición" para "TOP DRINKS EXPOSICION").
@@ -195,7 +219,8 @@ export function guardarTrazas(agente, trazas) {
       const ant = previo.get(agente.rut, tipo, folio);
       env.run(agente.rut, tipo, folio, agente.sucursal_id, fecha, texto(t.emitido, 19), texto(t.enviado, 19),
         track, texto(t.estadoEnvio, 10), estadoSii, texto(t.detalleSii, 60));
-      if (ant && esReenvio(ant, track, estadoSii, ayer, t.enviado)) {
+      // Sin traza anterior (nunca llegó al portal): un documento de días anteriores enviado recién también es republicado
+      if (esReenvio(ant ?? { fecha }, track, estadoSii, ayer, t.enviado)) {
         marcarReenvio.run(agente.rut, tipo, folio);
         reenviados.push({ tipo, folio, periodo: fecha.slice(0, 7) });
       }

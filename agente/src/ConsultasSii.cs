@@ -15,7 +15,8 @@ namespace SisgenAgente
         volatile bool detener;
         Thread hilo;
 
-        public ConsultasSii(Portal p, Sii s) { portal = p; sii = s; }
+        readonly Config cfg;
+        public ConsultasSii(Portal p, Sii s, Config c) { portal = p; sii = s; cfg = c; }
 
         public void Iniciar()
         {
@@ -27,6 +28,7 @@ namespace SisgenAgente
 
         void Bucle()
         {
+            Log.Empresa = cfg.Nombre;
             while (!detener)
             {
                 try

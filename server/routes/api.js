@@ -14,6 +14,7 @@ import { prepararDocumento } from '../lib/documentos/servicio.js';
 import { cargarConfig } from '../config.js';
 import authRouter, { requiereSesion } from './auth.js';
 import adminRouter from './admin.js';
+import { iniciarConsulta, estadoConsulta } from '../consultaManual.js';
 import { rutsPermitidos, puedeVer, esCorreo } from '../usuarios.js';
 import { facturasParaCeder, cesionariosDe, crearCesion, anularCesionPorEnviar } from '../cesiones.js';
 
@@ -68,6 +69,25 @@ r.get('/cuadratura/:rut/:periodo', (req, res) => {
   if (!/^\d{4}-\d{2}$/.test(periodo)) return res.status(400).json({ error: 'Periodo debe ser YYYY-MM' });
   if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
   res.json(calcularCuadratura(rut, periodo));
+});
+
+/** "Actualizar con el SII": el cliente (o el equipo Sisgen) pide consultar el mes ahora, p. ej. tras republicar. */
+r.post('/consultar-sii/:rut/:periodo', (req, res) => {
+  const { rut, periodo } = req.params;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodo)) return res.status(400).json({ error: 'Periodo debe ser YYYY-MM' });
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  try {
+    iniciarConsulta(rut, periodo);
+    res.status(202).json(estadoConsulta(rut, periodo));
+  } catch (e) {
+    if (!e.status) throw e;
+    res.status(e.status).json({ error: e.message });
+  }
+});
+r.get('/consultar-sii/:rut/:periodo', (req, res) => {
+  const { rut, periodo } = req.params;
+  if (!puedeVer(req.usuario, rut)) return noEncontrado(res);
+  res.json(estadoConsulta(rut, periodo));
 });
 
 /** Lo que llevaba un documento en blanco, según la carpeta backup de Sisgen. */

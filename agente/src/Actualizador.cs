@@ -26,6 +26,7 @@ namespace SisgenAgente
         /// <summary>Solo el servicio instalado se actualiza (no las pruebas en consola).</summary>
         public static bool Habilitado;
         static bool enCurso;
+        static readonly object candado = new object(); // con varias razones sociales, todas reciben la oferta
         static Timer vigilante;
 
         // ---------- Al iniciar el servicio: ¿venimos de una actualización? ----------
@@ -50,8 +51,8 @@ namespace SisgenAgente
         /// <summary>La versión nueva habló con el portal: queda confirmada.</summary>
         public static void Confirmar()
         {
-            if (!File.Exists(Marca)) return;
-            try
+            lock (candado)
+            if (File.Exists(Marca)) try
             {
                 File.Delete(Marca);
                 if (vigilante != null) vigilante.Dispose();
@@ -93,7 +94,7 @@ namespace SisgenAgente
                 if (File.Exists(MarcaFallida) && File.ReadAllText(MarcaFallida).Trim() == version) return; // ya falló antes
             }
             catch { }
-            enCurso = true;
+            lock (candado) { if (enCurso) return; enCurso = true; }
             try { Instalar(portal, version, sha.ToLowerInvariant(), firma); }
             catch (Exception e) { Log.Error("No se pudo actualizar a la versión " + version + ": " + e.Message); enCurso = false; }
         }

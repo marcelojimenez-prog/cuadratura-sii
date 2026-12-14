@@ -28,21 +28,25 @@ namespace SisgenAgente
         {
             cfg = c;
             portal = new Portal(c.Portal, c.Llave);
-            estado = new Estado(Path.Combine(Program.Carpeta, "estado"));
-            historial = new Historial(c, portal, Path.Combine(Program.Carpeta, "estado"));
+            compartidos = new ProcesosCompartidos(c);
+            estado = new Estado(c.CarpetaEstado);
+            historial = new Historial(c, portal, c.CarpetaEstado);
             sii = new Sii(c);
-            consultas = new ConsultasSii(portal, sii);
+            consultas = new ConsultasSii(portal, sii, c);
             respaldo = new Respaldo(c, portal);
-            compras = new Compras(c, portal, Path.Combine(Program.Carpeta, "estado"));
+            compras = new Compras(c, portal, c.CarpetaEstado);
             inventario = new Inventario(c, portal);
             buscaTablas = new BuscaTablas(c, portal);
             if (c.Folios) motoresFolios = c.CarpetasFolios.Select(x => new MotorFolios(x)).ToList();
         }
 
         readonly List<MotorFolios> motoresFolios = new List<MotorFolios>();
+        readonly ProcesosCompartidos compartidos;
+        public string Nombre { get { return cfg.Nombre; } }
 
         public void Iniciar()
         {
+            Log.Empresa = cfg.Nombre;
             Log.Info("Agente Sisgen " + Program.Version + " iniciado. Sisgen: " + cfg.Sisgen + " · Portal: " + cfg.Portal);
             Vigilar(cfg.CarpetaDte, "*.xml", true, ruta => { lock (xmlAvisados) xmlAvisados.Add(ruta); });
             Vigilar(cfg.CarpetaDatos, "traza*.dbf", false);
@@ -52,16 +56,21 @@ namespace SisgenAgente
             consultas.Iniciar();
             hilo = new Thread(Bucle) { IsBackground = true, Name = "motor" };
             hilo.Start();
+            Log.Empresa = null;
         }
 
-        public void Detener()
+        public void PedirDetener()
         {
             detener = true;
             despertar.Set();
             consultas.Detener();
             foreach (var v in vigilantes) v.Dispose();
-            if (hilo != null) hilo.Join(30000);
-            Log.Info("Agente detenido.");
+        }
+
+        public void EsperarFin(DateTime limite)
+        {
+            var queda = limite - DateTime.Now;
+            if (hilo != null) hilo.Join(queda > TimeSpan.Zero ? queda : TimeSpan.Zero);
         }
 
         void Vigilar(string carpeta, string filtro, bool subcarpetas, Action<string> alCambiar = null)
@@ -81,6 +90,7 @@ namespace SisgenAgente
 
         void Bucle()
         {
+            Log.Empresa = cfg.Nombre;
             while (!detener)
             {
                 try { Ciclo(); ultimoError = null; }
@@ -98,6 +108,7 @@ namespace SisgenAgente
 
         public void Ciclo()
         {
+            Log.Empresa = cfg.Nombre;
             if ((DateTime.Now - ultimoHola).TotalSeconds >= 60) Hola();
             string desdeTrazas = DesdeTrazas();
             EnviarTrazas("trazadte.dbf", desdeTrazas);
@@ -160,7 +171,7 @@ namespace SisgenAgente
                 if (enviado && (DateTime.Now - ultimo).TotalHours < horas) continue;
                 var mes = DateTime.ParseExact(m + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
                 var inicio = DateTime.Now;
-                var paquete = Ventas.PaqueteMes(cfg, mes);
+                var paquete = Ventas.PaqueteMes(cfg, mes, true, compartidos);
                 ultimoEnvioMes[m] = DateTime.Now;
                 if (paquete == null) { Log.Info("Ventas " + m + ": no existe la tabla F1 del mes."); continue; }
                 var r = portal.Enviar("/mes", Json.Objeto(paquete), true);
@@ -176,7 +187,7 @@ namespace SisgenAgente
         /// </summary>
         void EnviarMesAntiguo(List<string> yaCubiertos)
         {
-            string archivo = Path.Combine(Program.Carpeta, "estado", "meses-enviados.txt");
+            string archivo = Path.Combine(cfg.CarpetaEstado, "meses-enviados.txt");
             if (mesesAntiguosEnviados == null)
                 mesesAntiguosEnviados = new HashSet<string>(File.Exists(archivo) ? File.ReadAllLines(archivo) : new string[0]);
             if (mesesConVentas == null || (DateTime.Now - mesesConVentasLeidos).TotalHours > 12)
@@ -187,7 +198,7 @@ namespace SisgenAgente
             var m = mesesConVentas.FirstOrDefault(x => !yaCubiertos.Contains(x) && !mesesAntiguosEnviados.Contains(x));
             if (m == null) return;
             var inicio = DateTime.Now;
-            var paquete = Ventas.PaqueteMes(cfg, DateTime.ParseExact(m + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture), false);
+            var paquete = Ventas.PaqueteMes(cfg, DateTime.ParseExact(m + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture), false, compartidos);
             if (paquete != null)
             {
                 var r = portal.Enviar("/mes", Json.Objeto(paquete), true);
@@ -387,6 +398,8 @@ namespace SisgenAgente
                     if (!estado.XmlEnviado(f.Name) && vistos.Add(f.FullName)) pendientes.Add(f);
                 }
             }
+            // Carpeta procesos compartida por varias razones sociales: cada una envía solo sus documentos
+            foreach (var ajeno in pendientes.Where(f => !compartidos.EsPropio(f.FullName)).ToList()) { estado.MarcarXml(ajeno.Name); pendientes.Remove(ajeno); }
             if (pendientes.Count == 0) return;
             int ok = 0, rechazados = 0;
             foreach (var lote in Lotes(pendientes.OrderBy(f => f.LastWriteTime).ToList(), 50))

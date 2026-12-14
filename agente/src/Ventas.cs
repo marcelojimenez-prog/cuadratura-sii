@@ -62,7 +62,7 @@ namespace SisgenAgente
         /// Paquete con todo lo emitido en el mes. null si no existe la tabla F1 del mes.
         /// completo = false (meses antiguos): sin CLIDOCTO/CLIPAGOS, que obligan a recorrer tablas de todos los años.
         /// </summary>
-        public static Dictionary<string, object> PaqueteMes(Config cfg, DateTime mes, bool completo = true)
+        public static Dictionary<string, object> PaqueteMes(Config cfg, DateTime mes, bool completo = true, ProcesosCompartidos compartidos = null)
         {
             string periodo = mes.ToString("yyyy-MM");
             string f1 = Buscar(cfg.CarpetaDatos, "F1" + mes.ToString("MMyyyy") + ".dbf");
@@ -96,16 +96,16 @@ namespace SisgenAgente
 
             // Índice de XML (solo nombres de archivo) del mes y de los meses vecinos
             string xmlMes = Path.Combine(cfg.CarpetaDte, mes.ToString("yyMM"));
-            if (Directory.Exists(xmlMes)) p["xml"] = NombresXml(xmlMes);
+            if (Directory.Exists(xmlMes)) p["xml"] = NombresXml(xmlMes, compartidos);
             var vecinos = new List<string>();
             foreach (var m in new[] { mes.AddMonths(-1), mes.AddMonths(1) })
             {
                 string dir = Path.Combine(cfg.CarpetaDte, m.ToString("yyMM"));
-                if (Directory.Exists(dir)) vecinos.AddRange(NombresXml(dir));
+                if (Directory.Exists(dir)) vecinos.AddRange(NombresXml(dir, compartidos));
             }
             p["xmlVecinos"] = vecinos;
 
-            var cafs = RangosCaf(Path.Combine(Path.GetDirectoryName(cfg.CarpetaDte), "Folios"));
+            var cafs = RangosCaf(Path.Combine(Path.GetDirectoryName(cfg.CarpetaDte), "Folios"), compartidos == null ? null : compartidos.RutSiCompartidos());
             if (cafs != null) p["cafs"] = cafs;
             return p;
         }
@@ -148,22 +148,23 @@ namespace SisgenAgente
             return d;
         }
 
-        static List<string> NombresXml(string dir)
+        static List<string> NombresXml(string dir, ProcesosCompartidos compartidos)
         {
-            return Directory.GetFiles(dir, "*.xml").Select(Path.GetFileName).ToList();
+            return Directory.GetFiles(dir, "*.xml").Where(f => compartidos == null || compartidos.EsPropio(f)).Select(Path.GetFileName).ToList();
         }
 
         static readonly Regex NombreCaf = new Regex(@"^t(\d+)d(\d+)h(\d+)\.xml$", RegexOptions.IgnoreCase);
         static readonly Regex Td = new Regex(@"<TD>\s*(\d+)\s*</TD>", RegexOptions.IgnoreCase);
         static readonly Regex Rng = new Regex(@"<RNG>\s*<D>\s*(\d+)\s*</D>\s*<H>\s*(\d+)\s*</H>\s*</RNG>", RegexOptions.IgnoreCase);
 
+        static readonly Regex Re = new Regex(@"<RE>\s*([^<\s]+)\s*</RE>", RegexOptions.IgnoreCase);
         static readonly Regex Fa = new Regex(@"<FA>\s*(\d{4}-\d{2}-\d{2})\s*</FA>", RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Tipo, rango y fecha de autorización (FA) de cada CAF de procesos\Folios. Solo eso: la llave
         /// privada que trae el archivo nunca se envía.
         /// </summary>
-        static List<object> RangosCaf(string dir)
+        static List<object> RangosCaf(string dir, string rutPropio)
         {
             if (!Directory.Exists(dir)) return null;
             var lista = new List<object>();
@@ -172,6 +173,12 @@ namespace SisgenAgente
                 string nombre = Path.GetFileName(ruta);
                 string xml = null;
                 try { xml = File.ReadAllText(ruta, Encoding.GetEncoding(1252)); } catch { }
+                // Carpeta compartida por varias razones sociales: los CAF de otro RUT no son de esta
+                if (rutPropio != null && xml != null)
+                {
+                    var re = Re.Match(xml);
+                    if (re.Success && ProcesosCompartidos.Normalizar(re.Groups[1].Value) != rutPropio) continue;
+                }
                 var m = NombreCaf.Match(nombre);
                 string tipo, desde, hasta;
                 if (m.Success) { tipo = m.Groups[1].Value; desde = m.Groups[2].Value; hasta = m.Groups[3].Value; }
