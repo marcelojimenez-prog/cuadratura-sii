@@ -17,7 +17,7 @@ namespace SisgenAgente
 {
     public static class Program
     {
-        public const string Version = "1.8.1";
+        public const string Version = "1.9.0";
         public static readonly string Carpeta = AppDomain.CurrentDomain.BaseDirectory;
 
         public static int Main(string[] args)
@@ -122,7 +122,7 @@ namespace SisgenAgente
                 cf.Detener();
                 return 0;
             }
-            var motor = new Motor(cfg);
+            var motor = new GrupoMotores(cfg);
             if (unaVez)
             {
                 try { motor.Ciclo(); Log.Info("Ciclo completo."); return 0; }
@@ -144,7 +144,7 @@ namespace SisgenAgente
 
     public class Servicio : ServiceBase
     {
-        Motor motor;
+        GrupoMotores motor;
         CicloFolios soloFolios;
         public Servicio() { ServiceName = "SisgenAgente"; CanStop = true; CanShutdown = true; }
 
@@ -156,7 +156,7 @@ namespace SisgenAgente
             if (cfg.SoloFolios) { soloFolios = new CicloFolios(cfg); soloFolios.Iniciar(); return; }
             Actualizador.Habilitado = true;
             Actualizador.AlIniciar();
-            motor = new Motor(cfg);
+            motor = new GrupoMotores(cfg);
             motor.Iniciar();
         }
 
@@ -167,14 +167,53 @@ namespace SisgenAgente
     public class Config
     {
         public string Portal, Llave, Sisgen, CarpetaDatos, CarpetaDte, Desde, Certificado, ClaveCertificado;
+        // Equipo con varias razones sociales: cada una con su nombre (para el registro), su archivo .ini y su carpeta de estado
+        public string Nombre;
+        public string ArchivoIni = Path.Combine(Program.Carpeta, "agente.ini");
+        public string CarpetaEstado = Path.Combine(Program.Carpeta, "estado");
         public int IntervaloSegundos = 30, DiasTraza = 3, HorasVentas = 3;
         public bool Folios; // módulo de folios (avisos, pedido y carga de CAF); apagado salvo folios=si
         public bool SoloFolios; // sin portal ni llave: el agente solo atiende folios
         public List<string> CarpetasFolios = new List<string>(); // foliosSisgen=C:\sisgen;C:\sisgen2 (por defecto, sisgen)
 
-        public static Config Cargar(string ruta)
+        /// <summary>Carpeta con un archivo .ini por cada razón social adicional del equipo (la primera está en agente.ini).</summary>
+        public static string CarpetaEmpresas { get { return Path.Combine(Program.Carpeta, "empresas"); } }
+
+        /// <summary>
+        /// Razón social adicional: archivo con llave, sisgen y (opcional) datos, procesos, certificado y claveCertificado.
+        /// La dirección del portal y los tiempos son los de agente.ini.
+        /// </summary>
+        public static Config Adicional(string ruta, Config principal)
         {
-            if (!File.Exists(ruta)) throw new Exception("Falta el archivo " + ruta + " (copia agente.ini.ejemplo y complétalo).");
+            var v = Leer(ruta);
+            Func<string, string> dato = k => { string x; return v.TryGetValue(k, out x) && x.Length > 0 ? x : null; };
+            string llave = dato("llave"), sisgen = dato("sisgen");
+            if (llave == null || !llave.StartsWith("sga_")) throw new Exception("falta la 'llave' o no tiene el formato correcto");
+            if (sisgen == null) throw new Exception("falta 'sisgen'");
+            string nombre = Path.GetFileNameWithoutExtension(ruta);
+            var c = new Config {
+                Portal = principal.Portal, Llave = llave, Sisgen = sisgen.TrimEnd('\\'), Nombre = nombre, ArchivoIni = ruta,
+                CarpetaEstado = Path.Combine(principal.CarpetaEstado, nombre),
+                IntervaloSegundos = principal.IntervaloSegundos, DiasTraza = principal.DiasTraza, HorasVentas = principal.HorasVentas,
+                Certificado = dato("certificado"), ClaveCertificado = dato("claveCertificado"),
+            };
+            c.CarpetaDatos = dato("datos") ?? Path.Combine(c.Sisgen, "datos");
+            c.CarpetaDte = Path.Combine(dato("procesos") ?? Path.Combine(c.Sisgen, "procesos"), "DTE");
+            c.Desde = FechaInstalacion(c.CarpetaEstado);
+            return c;
+        }
+
+        /// <summary>Día en que se empezó a leer esa razón social (se anota la primera vez).</summary>
+        static string FechaInstalacion(string carpetaEstado)
+        {
+            string marca = Path.Combine(carpetaEstado, "instalado.txt");
+            Directory.CreateDirectory(carpetaEstado);
+            if (!File.Exists(marca)) File.WriteAllText(marca, DateTime.Today.ToString("yyyy-MM-dd"));
+            return File.ReadAllText(marca).Trim();
+        }
+
+        static Dictionary<string, string> Leer(string ruta)
+        {
             var v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var linea in File.ReadAllLines(ruta, Encoding.UTF8))
             {
@@ -183,6 +222,13 @@ namespace SisgenAgente
                 int i = l.IndexOf('=');
                 if (i > 0) v[l.Substring(0, i).Trim()] = l.Substring(i + 1).Trim();
             }
+            return v;
+        }
+
+        public static Config Cargar(string ruta)
+        {
+            if (!File.Exists(ruta)) throw new Exception("Falta el archivo " + ruta + " (copia agente.ini.ejemplo y complétalo).");
+            var v = Leer(ruta);
             Func<string, string> req = k =>
             {
                 string x;
@@ -219,12 +265,7 @@ namespace SisgenAgente
             if (v.TryGetValue("desde", out t) && DateTime.TryParseExact(t, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
                 c.Desde = t;
             else
-            {
-                string marca = Path.Combine(Program.Carpeta, "estado", "instalado.txt");
-                Directory.CreateDirectory(Path.GetDirectoryName(marca));
-                if (!File.Exists(marca)) File.WriteAllText(marca, DateTime.Today.ToString("yyyy-MM-dd"));
-                c.Desde = File.ReadAllText(marca).Trim();
-            }
+                c.Desde = FechaInstalacion(c.CarpetaEstado);
             if (c.SoloFolios) return c;
             if (!c.Portal.StartsWith("http://") && !c.Portal.StartsWith("https://")) throw new Exception("'portal' debe empezar con http:// o https://");
             if (!c.Llave.StartsWith("sga_")) throw new Exception("La 'llave' no tiene el formato correcto (debe empezar con sga_).");
@@ -236,13 +277,15 @@ namespace SisgenAgente
     {
         public static bool Consola;
         static readonly object candado = new object();
+        /// <summary>Razón social que atiende este hilo: se antepone al mensaje cuando el equipo tiene varias.</summary>
+        [ThreadStatic] public static string Empresa;
 
         public static void Info(string m) { Escribir("INFO ", m); }
         public static void Error(string m) { Escribir("ERROR", m); }
 
         static void Escribir(string nivel, string m)
         {
-            string linea = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + nivel + " " + m;
+            string linea = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + nivel + " " + (Empresa != null ? "[" + Empresa + "] " : "") + m;
             lock (candado)
             {
                 if (Consola) Console.WriteLine(linea);

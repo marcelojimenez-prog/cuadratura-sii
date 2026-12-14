@@ -32,6 +32,9 @@ namespace SisgenAgente
             // TLS 1.2 (3072) para cuando el portal esté en hosting con https; requiere .NET 4.5 instalado
             try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }
             ServicePointManager.Expect100Continue = false;
+            // Cada razón social mantiene una conexión en espera (consultas al SII) y envía por otra; .NET solo permite 2
+            // a la vez por servidor, y con varias razones sociales unas frenarían a las otras
+            ServicePointManager.DefaultConnectionLimit = 64;
         }
 
         public Portal(string url, string llave)

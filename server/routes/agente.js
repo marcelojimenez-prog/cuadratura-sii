@@ -6,7 +6,7 @@ import path from 'node:path';
 import { RAIZ } from '../config.js';
 import {
   agentePorLlave, registrarContacto, guardarTrazas, guardarXml, guardarCompras, vincularAgente, importarMes, registrarHistorial, guardarDatosImpresion,
-  anotarCertificadoAgente, anotarVentasMesAgente } from '../agentes.js';
+  anotarCertificadoAgente, anotarVentasMesAgente, agregarEmpresaAgente } from '../agentes.js';
 import { agenteEspera, agenteResponde, agenteDisponible } from '../lib/sii/remoto.js';
 import { mesesACuadrar } from '../lib/sii/vigenciaCaf.js';
 import { rangosCaf, blancosSinRespaldo, guardarRespaldos } from '../db.js';
@@ -80,6 +80,9 @@ r.use((req, res, next) => {
   if (!req.agente.sucursal_id) return res.status(409).json({ error: 'El agente aún no identificó su sucursal' });
   next();
 });
+
+/** Otra razón social del mismo equipo (la agrega el instalador): devuelve su propia llave, dentro del mismo cliente. */
+r.post('/empresa-adicional', conErrores((req, res) => res.status(201).json({ ok: true, ...agregarEmpresaAgente(req.agente, req.body?.empresa) })));
 
 /** Detalle de documentos en blanco (carpeta backup o tabla DT): [{documento: 'BE-123', fuente, lineas: [filas del dbf]}]. */
 r.post('/respaldo', (req, res) => {

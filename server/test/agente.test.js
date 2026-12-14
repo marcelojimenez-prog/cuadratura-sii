@@ -313,3 +313,46 @@ test('agente que se vinculó antes de anotar el nombre: la primera vez solo lo a
   await pedir('/hola', { empresa: { rut: '11111111-1', nombreSistema: 'CASA NUEVA' } });
   assert.equal(getDb().prepare('SELECT nombre FROM sucursales WHERE id = ?').get(sucursalId).nombre, 'Casa Nueva');
 });
+
+test('boleta antigua republicada hoy cuya traza anterior nunca llegó al portal: también se verifica en seguida', async () => {
+  const { boletasReenviadas } = await import('../db.js');
+  const h = new Date();
+  const hoy = `${String(h.getDate()).padStart(2, '0')}-${String(h.getMonth() + 1).padStart(2, '0')}-${h.getFullYear()} 10:00:00`;
+  const base = { tipo: 39, fecha: '2026-11-28', monto: 2000, estadoEnvio: 'REC' };
+  await pedir('/trazas', { trazas: [{ ...base, folio: 9103, trackId: '900', enviado: hoy }, { ...base, folio: 9104, trackId: '901', enviado: '28-11-2026 10:00:00' }] });
+  const folios = boletasReenviadas('11111111-1', '2026-11').map((b) => b.folio);
+  assert.ok(folios.includes(9103));
+  assert.equal(folios.includes(9104), false);
+});
+
+test('equipo con varias razones sociales: el agente agrega otra de su mismo cliente, con su propia llave', async () => {
+  const { generarLlaveInstalacion } = await import('../agentes.js');
+  const cliente = (n) => getDb().prepare('INSERT INTO clientes (nombre) VALUES (?) RETURNING id').get(n).id;
+  const a = cliente('Cliente Multi'), b = cliente('Otro Cliente');
+  const k1 = generarLlaveInstalacion(a), kb = generarLlaveInstalacion(b);
+  const emp = (rut, razonSocial, nombreSistema) => ({ rut, razonSocial, nombreSistema });
+  // Antes de identificarse, un agente no puede agregar nada
+  assert.equal((await pedir('/empresa-adicional', { empresa: emp('76000002-2', 'DOS SPA', 'DOS') }, k1)).status, 409);
+  assert.equal((await pedir('/hola', { empresa: emp('76000001-1', 'UNO SPA', 'UNO') }, k1)).status, 200);
+  assert.equal((await pedir('/hola', { empresa: emp('76000009-9', 'AJENA SPA', 'AJENA') }, kb)).status, 200);
+
+  const r = await pedir('/empresa-adicional', { empresa: emp('76000002-2', 'DOS SPA', 'DOS') }, k1);
+  assert.equal(r.status, 201);
+  assert.equal(r.json.rut, '76000002-2');
+  assert.match(r.json.llave, /^sga_/);
+  assert.equal(getDb().prepare("SELECT cliente_id FROM empresas WHERE rut = '76000002-2'").get().cliente_id, a);
+  // La llave nueva solo sirve para su razón social
+  assert.equal((await pedir('/hola', { empresa: emp('76000002-2', 'DOS SPA', 'DOS') }, r.json.llave)).status, 200);
+  assert.equal((await pedir('/hola', { empresa: emp('76000001-1', 'UNO SPA', 'UNO') }, r.json.llave)).status, 409);
+
+  const agentes = () => getDb().prepare('SELECT COUNT(*) AS n FROM agentes').get().n;
+  const antes = agentes();
+  // Ya conectada, de otro cliente, sin cliente asignado o sin RUT: no se agrega ni queda una llave suelta
+  assert.equal((await pedir('/empresa-adicional', { empresa: emp('76000002-2', 'DOS SPA', 'DOS') }, k1)).status, 409);
+  assert.equal((await pedir('/empresa-adicional', { empresa: emp('76000009-9', 'AJENA SPA', 'NUEVA') }, k1)).status, 409);
+  assert.equal((await pedir('/empresa-adicional', { empresa: emp('88888888-8', 'X', 'X') }, k1)).status, 409);
+  guardarEmpresa({ rut: '76000008-8', razonSocial: 'SIN CLIENTE' });
+  assert.equal((await pedir('/empresa-adicional', { empresa: emp('76000008-8', 'SIN CLIENTE', 'X') }, k1)).status, 409);
+  assert.equal((await pedir('/empresa-adicional', { empresa: {} }, k1)).status, 400);
+  assert.equal(agentes(), antes);
+});

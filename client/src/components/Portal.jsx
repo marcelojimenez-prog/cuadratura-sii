@@ -17,6 +17,7 @@ import InicioAdmin from './InicioAdmin.jsx';
 import CederDocumentos from './CederDocumentos.jsx';
 import { Bienvenida, Recorrido, PASOS } from './Induccion.jsx';
 import Ayuda from './Ayuda.jsx';
+import ActualizarSii from './ActualizarSii.jsx';
 import { api, formatoRut, SOLICITAR_ACCESO } from '../util.js';
 import { MARCA } from '../marca.js';
 
@@ -81,6 +82,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   const [sucursal, setSucursal] = useState(inicial.sucursal ?? '');      // '' = todas las sucursales
   const [datos, setDatos] = useState(null);
   const [cargando, setCargando] = useState(false);
+  const [avisoSii, setAvisoSii] = useState(null);             // resultado de "Actualizar con el SII"
   const [filtroInicial, setFiltroInicial] = useState(null);
   const [filtroBuscar, setFiltroBuscar] = useState(null);     // Buscar documento ya filtrado (p. ej. folios de otro mes)
   const [menuAbierto, setMenuAbierto] = useState(false);
@@ -108,6 +110,7 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
   useEffect(() => { cargarEmpresas(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    setAvisoSii(null);
     if (!rut || !periodo) return;
     setCargando(true);
     setError(null);
@@ -321,6 +324,10 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
               </select>
             )}
             {vista !== 'buscar' && <SelectorMes valor={periodo} periodos={empresa?.periodos} alCambiar={setPeriodo} />}
+            {vista !== 'buscar' && vista !== 'compras' && periodo && !empresa?.esDemo && (
+              <ActualizarSii key={`${rut}-${periodo}`} rut={rut} periodo={periodo} alAvisar={setAvisoSii}
+                alTerminar={() => api(`/api/cuadratura/${encodeURIComponent(rut)}/${periodo}`).then(setDatos)} />
+            )}
           </div>
         </div>
         <div className="pestanas-empresa mb-3" role="tablist" data-recorrido="pestanas">
@@ -335,6 +342,12 @@ export default function Portal({ usuario, alSalir, alActualizarUsuario }) {
               onClick={() => setVista(id)}>{txt}</button>
           ))}
         </div>
+        {avisoSii && vista !== 'buscar' && vista !== 'compras' && (
+          <div className={`alert alert-${avisoSii.tipo} py-2 d-flex justify-content-between align-items-start gap-2`} role="status">
+            <span>{avisoSii.texto}</span>
+            <button type="button" className="btn-close" aria-label="Cerrar aviso" onClick={() => setAvisoSii(null)} />
+          </div>
+        )}
         {error && <div className="alert alert-danger">{error}</div>}
         {cargando && !datos && vista !== 'buscar' && <div className="text-secondary">Cargando…</div>}
         {vista === 'buscar' && <BuscarDocumentos key={`${rut}-${filtroBuscar?._t ?? ''}`} rut={rut} sucursales={empresa?.sucursales} filtroInicial={filtroBuscar} />}

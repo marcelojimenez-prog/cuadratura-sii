@@ -325,6 +325,8 @@ function migrar(d) {
     resuelto_por INTEGER REFERENCES usuarios(id),
     usuario_id   INTEGER REFERENCES usuarios(id) ON DELETE SET NULL
   )`);
+  const colsSol = d.prepare('PRAGMA table_info(solicitudes_acceso)').all().map((c) => c.name);
+  if (!colsSol.includes('empresa_nombre')) d.exec('ALTER TABLE solicitudes_acceso ADD COLUMN empresa_nombre TEXT');
   // Cesión de facturas (factoring): la pide el cliente en el portal y el agente la firma y envía al SII
   d.exec(`CREATE TABLE IF NOT EXISTS cesionarios (
     rut_empresa   TEXT NOT NULL,              -- quien cede (la razón social del portal)
@@ -497,13 +499,15 @@ export function listarEmpresas(soloRuts = null) {
   const sucs = d.prepare('SELECT id, codigo, nombre FROM sucursales WHERE rut_empresa = ? ORDER BY nombre');
   // Meses con ventas de Sisgen: se salta de mes en mes por el índice (rut_emisor, periodo) en vez de
   // recorrer los millones de documentos (con 200 clientes, "DISTINCT periodo" tardaba varios segundos).
+  // Parámetros "?" simples (el RUT se pasa tres veces): node:sqlite de Node 22.x no acepta "?1" con
+  // argumentos posicionales ("column index out of range").
   const periodos = d.prepare(
     `WITH RECURSIVE p(x) AS (
-       SELECT MAX(periodo) FROM docs_sisgen WHERE rut_emisor = ?1
-       UNION ALL SELECT (SELECT MAX(periodo) FROM docs_sisgen WHERE rut_emisor = ?1 AND periodo < x) FROM p WHERE x IS NOT NULL
+       SELECT MAX(periodo) FROM docs_sisgen WHERE rut_emisor = ?
+       UNION ALL SELECT (SELECT MAX(periodo) FROM docs_sisgen WHERE rut_emisor = ? AND periodo < x) FROM p WHERE x IS NOT NULL
      )
      SELECT x AS periodo FROM p WHERE x IS NOT NULL
-     UNION SELECT DISTINCT periodo FROM docs_sii WHERE rut_emisor = ?1 ORDER BY periodo DESC`
+     UNION SELECT DISTINCT periodo FROM docs_sii WHERE rut_emisor = ? ORDER BY periodo DESC`
   );
   const ultimoSisgen = d.prepare('SELECT MAX(periodo) AS p FROM docs_sisgen WHERE rut_emisor = ?');
   return empresas.map((e) => ({
@@ -513,7 +517,7 @@ export function listarEmpresas(soloRuts = null) {
     clienteId: e.cliente_id ?? null,
     cliente: e.cliente ?? null,
     sucursales: sucs.all(e.rut),
-    periodos: periodos.all(e.rut).map((p) => p.periodo),
+    periodos: periodos.all(e.rut, e.rut, e.rut).map((p) => p.periodo),
     // Último mes con ventas cargadas desde Sisgen (el "último mes disponible" por defecto)
     ultimoPeriodoSisgen: ultimoSisgen.get(e.rut)?.p ?? null,
   }));

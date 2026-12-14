@@ -678,7 +678,8 @@ function infoCaf(rango, _sucursal) {
  * Cuando son muchos de varias sucursales a la vez suele ser el certificado digital vencido.
  */
 function rechazosEnvio(documentos) {
-  const r = documentos.filter((d) => d.rechazoEnvio);
+  // Si el SII ya lo tiene (p. ej. se republicó y el total del mes cuadra), no hay nada que republicar
+  const r = documentos.filter((d) => d.rechazoEnvio && d.estado !== ESTADOS.OK);
   if (!r.length) return null;
   const fechas = r.map((d) => d.fecha).filter(Boolean).sort();
   return {
