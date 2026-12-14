@@ -8,7 +8,7 @@ export default function Login({ alIngresar, mensaje }) {
   const [verClave, setVerClave] = useState(false);
   const [error, setError] = useState(null);
   const [enviando, setEnviando] = useState(false);
-  const [solicitar, setSolicitar] = useState(false); // formulario "Solicita acceso"
+  const [vista, setVista] = useState('ingresar'); // 'ingresar' | 'recuperar' | 'solicitar'
 
   const enviar = async (e) => {
     e.preventDefault();
@@ -42,7 +42,9 @@ export default function Login({ alIngresar, mensaje }) {
       </section>
 
       <section className="login-formulario">
-        {solicitar ? <SolicitarAcceso volver={() => setSolicitar(false)} /> : (
+        {vista === 'solicitar' && <SolicitarAcceso volver={() => setVista('ingresar')} />}
+        {vista === 'recuperar' && <RecuperarClave correoInicial={esCorreo(usuario.trim()) ? usuario.trim() : ''} volver={() => setVista('ingresar')} />}
+        {vista === 'ingresar' && (
         <form className="login-tarjeta" onSubmit={enviar} noValidate>
           <div className="login-encabezado-movil">
             <img src={MARCA.logo} alt={MARCA.empresa} className="logo-cabecera" />
@@ -74,19 +76,82 @@ export default function Login({ alIngresar, mensaje }) {
           <button type="submit" className="btn btn-primary btn-lg w-100 boton-marca" disabled={enviando || !usuario || !clave}>
             {enviando ? 'Ingresando…' : 'Ingresar'}
           </button>
+          <div className="text-center mt-3">
+            <button type="button" className="btn btn-link p-0" onClick={() => setVista('recuperar')}>¿Olvidaste tu contraseña?</button>
+          </div>
           {SOLICITAR_ACCESO && (
-            <div className="text-center mt-4">
-              <span className="text-secondary">¿No tienes cuenta?</span>{' '}
-              <button type="button" className="btn btn-link p-0 align-baseline fw-semibold" onClick={() => setSolicitar(true)}>Solicita acceso</button>
+            <div className="text-center mt-3 pt-3 border-top">
+              <span className="text-secondary">¿No tienes usuario?</span>{' '}
+              <button type="button" className="btn btn-link p-0 align-baseline fw-semibold" onClick={() => setVista('solicitar')}>Solicitar nuevo usuario</button>
             </div>
           )}
-          <p className="text-secondary small mt-3 mb-0">
-            ¿Olvidaste tu contraseña? Contacta a soporte Sisgen (mesa central +56 2 2267 0274) para que te la restablezcan.
-          </p>
         </form>
         )}
       </section>
     </div>
+  );
+}
+
+const esCorreo = (c) => c.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c);
+
+/**
+ * "Olvidé mi contraseña": la persona escribe el correo con que está registrada y le llega una contraseña
+ * temporal (soporte recibe un aviso). La respuesta es la misma aunque el correo no exista.
+ */
+function RecuperarClave({ correoInicial, volver }) {
+  const [correo, setCorreo] = useState(correoInicial);
+  const [error, setError] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const [listo, setListo] = useState(false);
+  const valido = esCorreo(correo.trim());
+
+  const enviar = async (e) => {
+    e.preventDefault();
+    if (!valido) return;
+    setError(null);
+    setEnviando(true);
+    try {
+      await api('/api/auth/recuperar-clave', { metodo: 'POST', cuerpo: { correo: correo.trim() } });
+      setListo(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  if (listo) {
+    return (
+      <div className="login-tarjeta">
+        <h2 className="h4 mb-2">Revisa tu correo</h2>
+        <p className="text-secondary">
+          Si <strong>{correo.trim().toLowerCase()}</strong> está registrado en el portal, en unos minutos te llegará una
+          contraseña temporal. Al entrar con ella, el portal te pedirá crear una nueva.
+        </p>
+        <p className="text-secondary small">¿No te llegó? Revisa la carpeta de spam o contacta a soporte Sisgen (mesa central +56 2 2267 0274).</p>
+        <button type="button" className="btn btn-primary boton-marca w-100" onClick={volver}>Volver a iniciar sesión</button>
+      </div>
+    );
+  }
+
+  return (
+    <form className="login-tarjeta" onSubmit={enviar} noValidate>
+      <h2 className="h4 mb-1">Recuperar contraseña</h2>
+      <p className="text-secondary mb-4">Escribe el correo con el que estás registrado y te enviaremos una contraseña temporal.</p>
+      {error && <div className="alert alert-danger py-2 small" role="alert">{error}</div>}
+      <div className="mb-4">
+        <label htmlFor="rc-correo" className="form-label">Correo registrado</label>
+        <input id="rc-correo" type="email" className={`form-control form-control-lg ${correo && !valido ? 'is-invalid' : ''}`}
+          autoComplete="email" autoFocus placeholder="nombre@empresa.cl" value={correo} onChange={(e) => setCorreo(e.target.value)} required />
+        {correo && !valido && <div className="invalid-feedback">Escribe un correo válido, por ejemplo nombre@empresa.cl.</div>}
+      </div>
+      <button type="submit" className="btn btn-primary btn-lg w-100 boton-marca" disabled={enviando || !valido}>
+        {enviando ? 'Enviando…' : 'Enviar contraseña temporal'}
+      </button>
+      <div className="text-center mt-3">
+        <button type="button" className="btn btn-link p-0" onClick={volver}>← Volver a iniciar sesión</button>
+      </div>
+    </form>
   );
 }
 
@@ -103,11 +168,12 @@ function formatearRut(v) {
  * equipo Sisgen la aprueba (así nadie se asocia solo a una empresa escribiendo su RUT).
  */
 function SolicitarAcceso({ volver }) {
-  const [f, setF] = useState({ nombre: '', correo: '', rutEmpresa: '', telefono: '' });
+  const [f, setF] = useState({ nombre: '', correo: '', empresa: '', rutEmpresa: '', telefono: '' });
   const [error, setError] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const [listo, setListo] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: k === 'rutEmpresa' ? formatearRut(e.target.value) : e.target.value });
+  const correoOk = esCorreo(f.correo.trim());
 
   const enviar = async (e) => {
     e.preventDefault();
@@ -128,8 +194,8 @@ function SolicitarAcceso({ volver }) {
       <div className="login-tarjeta">
         <h2 className="h4 mb-2">Solicitud enviada</h2>
         <p className="text-secondary">
-          Recibimos tu solicitud. El equipo Sisgen la revisará y, cuando quede aprobada, podrás ingresar con tu correo
-          <strong> {f.correo.trim().toLowerCase()}</strong> y la contraseña temporal que te harán llegar.
+          Recibimos tu solicitud. El equipo Sisgen la revisará y, cuando quede aprobada, te llegará a
+          <strong> {f.correo.trim().toLowerCase()}</strong> un correo con tu usuario y una contraseña temporal.
         </p>
         <button type="button" className="btn btn-primary boton-marca w-100" onClick={volver}>Volver a iniciar sesión</button>
       </div>
@@ -138,8 +204,8 @@ function SolicitarAcceso({ volver }) {
 
   return (
     <form className="login-tarjeta" onSubmit={enviar} noValidate>
-      <h2 className="h4 mb-1">Solicitar acceso</h2>
-      <p className="text-secondary mb-4">Completa tus datos. El equipo Sisgen revisará tu solicitud y te dará acceso a tu empresa.</p>
+      <h2 className="h4 mb-1">Solicitar nuevo usuario</h2>
+      <p className="text-secondary mb-4">Completa tus datos. El equipo Sisgen validará tu solicitud y creará tu usuario para tu empresa.</p>
       {error && <div className="alert alert-danger py-2 small" role="alert">{error}</div>}
       <div className="mb-3">
         <label htmlFor="sa-nombre" className="form-label">Nombre y apellido</label>
@@ -147,8 +213,16 @@ function SolicitarAcceso({ volver }) {
       </div>
       <div className="mb-3">
         <label htmlFor="sa-correo" className="form-label">Correo</label>
-        <input id="sa-correo" type="email" className="form-control" autoComplete="email" value={f.correo} onChange={set('correo')} required />
-        <div className="form-text">Será tu usuario para entrar y aquí te llegarán los avisos.</div>
+        <input id="sa-correo" type="email" className={`form-control ${f.correo && !correoOk ? 'is-invalid' : ''}`} autoComplete="email"
+          placeholder="nombre@empresa.cl" value={f.correo} onChange={set('correo')} required />
+        {f.correo && !correoOk
+          ? <div className="invalid-feedback">Escribe un correo válido, por ejemplo nombre@empresa.cl.</div>
+          : <div className="form-text">Será tu usuario para entrar y aquí te llegará tu contraseña temporal.</div>}
+      </div>
+      <div className="mb-3">
+        <label htmlFor="sa-empresa" className="form-label">Empresa</label>
+        <input id="sa-empresa" className="form-control" autoComplete="organization" placeholder="Razón social o nombre de fantasía"
+          value={f.empresa} onChange={set('empresa')} required />
       </div>
       <div className="mb-3">
         <label htmlFor="sa-rut" className="form-label">RUT de la empresa</label>
@@ -158,7 +232,8 @@ function SolicitarAcceso({ volver }) {
         <label htmlFor="sa-telefono" className="form-label">Teléfono <span className="text-secondary fw-normal">(opcional)</span></label>
         <input id="sa-telefono" type="tel" className="form-control" autoComplete="tel" value={f.telefono} onChange={set('telefono')} />
       </div>
-      <button type="submit" className="btn btn-primary w-100 boton-marca" disabled={enviando || !f.nombre.trim() || !f.correo.trim() || f.rutEmpresa.length < 3}>
+      <button type="submit" className="btn btn-primary w-100 boton-marca"
+        disabled={enviando || f.nombre.trim().length < 3 || !correoOk || f.empresa.trim().length < 2 || f.rutEmpresa.length < 3}>
         {enviando ? 'Enviando…' : 'Enviar solicitud'}
       </button>
       <div className="text-center mt-3">

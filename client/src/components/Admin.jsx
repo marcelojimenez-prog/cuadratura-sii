@@ -83,10 +83,16 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
 
   const crear = async (e) => {
     e.preventDefault();
+    if (!correoValido) return;
     const ok = await ejecutar(() => api('/api/admin/usuarios', { metodo: 'POST', cuerpo: nuevo }),
-      `Usuario ${nuevo.rol === 'cliente' ? nuevo.correo : nuevo.usuario} creado`);
+      (r) => `Usuario ${r.usuario} creado. ` + (r.correoEnviado
+        ? `Se le envió el correo de bienvenida con su clave temporal a ${r.correo}.`
+        : `No se pudo enviar el correo a ${r.correo}: entrégale tú la clave temporal de arriba.`));
     if (ok) setNuevo(null);
   };
+  // Correo obligatorio y con formato válido (nombre@dominio.cl): ahí le llega su clave temporal
+  const correoValido = !!nuevo && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nuevo.correo) && nuevo.correo.length <= 120;
+  const correoConError = !!nuevo?.correo && !correoValido;
   const lista = datos.usuarios.filter((u) => !filtro || `${u.usuario} ${u.correo ?? ''} ${u.nombre} ${u.cliente ?? 'sisgen'}`.toLowerCase().includes(filtro.toLowerCase()));
 
   return (
@@ -110,9 +116,11 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
             {nuevo.rol === 'cliente' ? (
               <div className="col-md-3">
                 <label className="form-label small" htmlFor="nu-correo">Correo (será su usuario para entrar)</label>
-                <input id="nu-correo" type="email" className="form-control" autoFocus value={nuevo.correo} placeholder="contacto@empresa.cl"
-                  onChange={(e) => setNuevo({ ...nuevo, correo: e.target.value.trim() })} />
-                <div className="form-text">Aquí le llegarán los avisos del portal.</div>
+                <input id="nu-correo" type="email" required className={`form-control ${correoConError ? 'is-invalid' : ''}`} autoFocus value={nuevo.correo} placeholder="contacto@empresa.cl"
+                  aria-describedby="nu-correo-ayuda" onChange={(e) => setNuevo({ ...nuevo, correo: e.target.value.trim() })} />
+                {correoConError
+                  ? <div id="nu-correo-ayuda" className="invalid-feedback">Escribe un correo válido, por ejemplo nombre@empresa.cl.</div>
+                  : <div id="nu-correo-ayuda" className="form-text">Aquí le llegará su clave temporal y los avisos del portal.</div>}
               </div>
             ) : (
               <>
@@ -122,9 +130,12 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
                     onChange={(e) => setNuevo({ ...nuevo, usuario: e.target.value.trim() })} />
                 </div>
                 <div className="col-md-3">
-                  <label className="form-label small" htmlFor="nu-correo">Correo (opcional)</label>
-                  <input id="nu-correo" type="email" className="form-control" value={nuevo.correo} placeholder="nombre@sisgenchile.cl"
-                    onChange={(e) => setNuevo({ ...nuevo, correo: e.target.value.trim() })} />
+                  <label className="form-label small" htmlFor="nu-correo">Correo</label>
+                  <input id="nu-correo" type="email" required className={`form-control ${correoConError ? 'is-invalid' : ''}`} value={nuevo.correo} placeholder="nombre@sisgenchile.cl"
+                    aria-describedby="nu-correo-ayuda" onChange={(e) => setNuevo({ ...nuevo, correo: e.target.value.trim() })} />
+                  {correoConError
+                    ? <div id="nu-correo-ayuda" className="invalid-feedback">Escribe un correo válido, por ejemplo nombre@sisgenchile.cl.</div>
+                    : <div id="nu-correo-ayuda" className="form-text">Aquí le llegará su clave temporal.</div>}
                 </div>
               </>
             )}
@@ -149,7 +160,7 @@ function Usuarios({ datos, usuarioActual, ejecutar }) {
             </div>
             <div className="col-12 d-flex gap-2">
               <button type="submit" className="btn btn-primary boton-marca"
-                disabled={!nuevo.nombre || (nuevo.rol === 'cliente' ? !nuevo.correo : !nuevo.usuario)}>Crear y generar clave temporal</button>
+                disabled={!nuevo.nombre.trim() || !correoValido || (nuevo.rol === 'admin' && !nuevo.usuario)}>Crear y enviar clave por correo</button>
               <button type="button" className="btn btn-link" onClick={() => setNuevo(null)}>Cancelar</button>
             </div>
           </div>
@@ -464,6 +475,7 @@ function Solicitudes({ datos, ejecutar }) {
                     </td>
                     <td className="small">
                       <div>{formatoRut(x.rut_empresa)}</div>
+                      {x.empresa_nombre && <div title="Empresa que escribió quien solicita">“{x.empresa_nombre}”</div>}
                       {x.razon_social
                         ? <div className="text-secondary">{x.razon_social}</div>
                         : <span className="badge text-bg-warning">RUT no está en el portal</span>}

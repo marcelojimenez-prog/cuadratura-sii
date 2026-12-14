@@ -5,18 +5,24 @@
 import nodemailer from 'nodemailer';
 import { cargarConfig } from './config.js';
 import { getDb } from './db.js';
+import { estaCifrado, descifrar } from './lib/secreto.js';
 
 let transporte = null;
 let firma = null;
 
+/** Clave de la cuenta: cifrada (lo normal, ver scripts/clave-correo.js) o, por compatibilidad, en texto. */
+function claveSmtp(smtp) {
+  return estaCifrado(smtp.clave) ? descifrar(smtp.clave) : smtp.clave;
+}
+
 function obtenerTransporte(smtp) {
-  const f = JSON.stringify([smtp.host, smtp.port, smtp.secure, smtp.usuario]);
+  const f = JSON.stringify([smtp.host, smtp.port, smtp.secure, smtp.usuario, smtp.clave]);
   if (transporte && firma === f) return transporte;
   transporte = nodemailer.createTransport({
     host: smtp.host,
     port: smtp.port ?? 587,
     secure: smtp.secure ?? smtp.port === 465,
-    auth: smtp.usuario ? { user: smtp.usuario, pass: smtp.clave } : undefined,
+    auth: smtp.usuario ? { user: smtp.usuario, pass: claveSmtp(smtp) } : undefined,
   });
   firma = f;
   return transporte;

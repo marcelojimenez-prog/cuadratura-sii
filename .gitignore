@@ -27,3 +27,6 @@ config/firma-agente.pem
 # Paquete de datos para el servidor (contiene datos de clientes)
 paquete-vps/
 portal-datos-*.tar*
+
+# Llave que cifra las claves guardadas en la configuración (correo). NUNCA versionar.
+config/llave-portal.key
