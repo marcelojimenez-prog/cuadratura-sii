@@ -150,7 +150,37 @@ namespace SisgenAgente
 
         static List<string> NombresXml(string dir, ProcesosCompartidos compartidos)
         {
-            return Directory.GetFiles(dir, "*.xml").Where(f => compartidos == null || compartidos.EsPropio(f)).Select(Path.GetFileName).ToList();
+            return Directory.GetFiles(dir, "*.xml")
+                .Where(f => XmlConContenido(f) && (compartidos == null || compartidos.EsPropio(f)))
+                .Select(Path.GetFileName).ToList();
+        }
+
+        // Archivos ya revisados (ruta|tamaño|fecha -> tiene contenido): cada archivo se abre una sola vez
+        static readonly Dictionary<string, bool> revisados = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Un XML vacío o lleno de ceros (quedó dañado al grabarse, p. ej. por un corte de luz) no cuenta como
+        /// XML: así el portal lo marca "sin XML" y le pregunta al SII qué tiene con ese folio.
+        /// </summary>
+        static bool XmlConContenido(string ruta)
+        {
+            try
+            {
+                var info = new FileInfo(ruta);
+                string clave = ruta + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+                bool ok;
+                lock (revisados) if (revisados.TryGetValue(clave, out ok)) return ok;
+                ok = false;
+                using (var fs = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    var buf = new byte[256];
+                    int n = fs.Read(buf, 0, buf.Length);
+                    for (int i = 0; i < n && !ok; i++) ok = buf[i] == (byte)'<';
+                }
+                lock (revisados) { if (revisados.Count > 200000) revisados.Clear(); revisados[clave] = ok; }
+                return ok;
+            }
+            catch { return true; } // si no se pudo leer (p. ej. Sisgen lo está grabando), se cuenta como antes
         }
 
         static readonly Regex NombreCaf = new Regex(@"^t(\d+)d(\d+)h(\d+)\.xml$", RegexOptions.IgnoreCase);
