@@ -420,7 +420,7 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
           });
         } else {
           alertas.push({
-            ...base, nivel: 'media', codigo: 'SALTO_FOLIO', titulo: 'Folios sin emitir',
+            ...base, nivel: 'media', codigo: 'SALTO_FOLIO', titulo: n === 1 ? 'Folio sin utilizar' : 'Folios sin utilizar',
             folio: tramo.desde, folioHasta: n > 1 ? tramo.hasta : undefined,
             motivo: n === 1 ? `Falta el folio ${rango}: no existe en Sisgen ni tiene XML`
               : `Faltan ${n} folios (${rango}): no existen en Sisgen ni tienen XML`,
