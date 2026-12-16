@@ -25,7 +25,7 @@ export function fraseAlerta(a) {
     case 'FALTA_EN_SII': return a.republicar ? 'No llegó al SII: republicar' : 'No llegó al SII';
     case 'RECHAZADO': return 'Rechazado por el SII';
     case 'MONTO_DISTINTO': return 'Monto distinto al del SII';
-    case 'REPARO': return 'Aceptado con reparos';
+    case 'REPARO': return a.datosDistintos ? 'Datos no coinciden: llamar a soporte' : 'Aceptado con reparos';
     case 'SOLO_EN_SII': return 'Está en el SII, no en Sisgen';
     case 'ANULADO': return 'Anulado en el SII';
     case 'DOCUMENTO_EN_BLANCO': return 'Documento en blanco';

@@ -1,18 +1,19 @@
 // Sincronización con el SII de una razón social en un periodo (solo consultas):
 //   1. Registro de Ventas (resumen + detalle)
-//   2. Boletas: verificación una a una en la API oficial (sospechosas y, si no cuadra, todas)
+//   2. Boletas: verificación una a una en la API oficial (las sospechosas en cada consulta; en la revisión
+//      completa, todas las que aún no se han confirmado, cada una una sola vez)
 //   3. Boletas emitidas fuera de Sisgen (folios fuera de los CAF de las sucursales)
 //   4. Facturas, notas y guías que el SII entrega solo como total: estado de cada una (QueryEstDte)
 // Las consultas pasan por un "cliente SII": local (certificado configurado en este equipo) o
 // remoto (el agente del cliente consulta con SU certificado, que nunca sale de su servidor).
 import {
   guardarEmpresa, guardarSincronizacionRcv, boletasSospechosas, guardarDocsSii, rangosCaf, conteoSisgenPorTipo,
-  reemplazarFoliosExternos, docsSisgenDeTipo, boletasConProblemaApi, docsParaConsultarEstado, borrarConsultasDeIntentos,
-  boletasReenviadas,
+  reemplazarFoliosExternos, boletasConProblemaApi, docsParaConsultarEstado, borrarConsultasDeIntentos,
+  boletasReenviadas, boletasSinVerificar, marcarBoletasVerificadas,
 } from '../../db.js';
 import { intentosSinTimbre } from '../cuadratura/motor.js';
 import { calcularCuadratura } from '../cuadratura/resumen.js';
-import { verificarBoletas, requiereBarrido } from './verificacionBoletas.js';
+import { verificarBoletas } from './verificacionBoletas.js';
 import { huecosCaf, detectarFoliosExternos, existenciaDesdeCodigo } from './foliosExternos.js';
 import { estadoDesdeApi } from './boletas.js';
 import { estadoDesdeQuery } from './estadoDte.js';
@@ -83,11 +84,16 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
       }
     }
   };
-  /** Guarda resultados: problemas siempre; DOK solo si la boleta ya estaba marcada (se corrige). */
+  /**
+   * Guarda resultados: problemas siempre; DOK solo si la boleta ya estaba marcada (se corrige). Toda boleta DOK
+   * queda anotada como confirmada, para no volver a consultarla. Un error HTTP no es una respuesta del SII: la
+   * boleta se vuelve a consultar en la próxima revisión.
+   */
   const guardarResultados = (resultados, marcadas) => {
     const filas = [];
+    marcarBoletasVerificadas(emp.rut, resultados.filter((x) => x.codigo === 'DOK').map((x) => x.boleta));
     for (const { boleta: b, codigo, descripcion } of resultados) {
-      if (!codigo) continue;
+      if (!codigo || /^HTTP\b/.test(codigo)) continue;
       if (codigo === 'DOK' && !marcadas.has(`${b.tipo_sii}-${b.folio}`)) continue;
       const { estado, motivo } = estadoDesdeApi(codigo, descripcion);
       filas.push({ rutEmisor: emp.rut, periodo, tipoSii: b.tipo_sii, folio: b.folio, fecha: b.fecha,
@@ -119,29 +125,24 @@ export async function sincronizarEmpresa(emp, periodo, cliente, log = console.lo
     const respuestas = await verificarBoletas(sospechosas, consultar);
     const conProblema = guardarResultados(respuestas, marcadas);
     resultado.conProblema = conProblema.length;
-    resultado.sinRespuesta = respuestas.filter((x) => !x.codigo).length;
+    resultado.sinRespuesta = respuestas.filter((x) => !x.codigo || /^HTTP\b/.test(x.codigo)).length;
     log(`  ✓ API boletas: ${sospechosas.length} sospechosas verificadas, ${conProblema.length} con problema`);
   }
 
-  // 2) Si aún sobran boletas en Sisgen (o el monto no cuadra), se revisan TODAS las del mes:
-  //    toda boleta que no llegó al SII se informa siempre.
-  for (const r of resumen) {
+  // 2) Revisión completa: TODAS las boletas del mes que aún no se han confirmado en la API, aunque los totales
+  //    cuadren (una boleta puede estar en el SII con otro monto y el total del mes igual cuadrar, p. ej. si el
+  //    equipo se cortó al enviarla y Sisgen volvió a usar el folio). Cada boleta se confirma una sola vez.
+  for (const tipo of [39, 41]) {
     if (!barrido) break; // consulta rápida (cada pocos minutos): sin revisar todas las boletas una por una
-    if (r.tipoIngreso !== 'RESUMEN' || ![39, 41].includes(r.tipoSii)) continue;
-    const boletas = docsSisgenDeTipo(emp.rut, periodo, r.tipoSii).filter((b) => !esIntento(b));
-    const conocidas = boletasConProblemaApi(emp.rut, periodo).filter((b) => b.tipo_sii === r.tipoSii);
-    const sumar = (l) => l.reduce((s, b) => s + (b.total ?? 0), 0);
-    const datos = { sisgenDocs: boletas.length, sisgenMonto: sumar(boletas), siiDocs: r.totDoc, siiMonto: r.montoTotal,
-      conocidasDocs: conocidas.length, conocidasMonto: sumar(conocidas) };
-    if (!requiereBarrido(datos)) continue;
     const yaVistas = new Set(sospechosas.map((b) => `${b.tipo_sii}-${b.folio}`));
-    const pendientes = boletas.filter((b) => !yaVistas.has(`${b.tipo_sii}-${b.folio}`));
-    log(`  … Tipo ${r.tipoSii}: Sisgen ${datos.sisgenDocs - datos.conocidasDocs} vs SII ${r.totDoc}; revisando ${pendientes.length} boletas en la API`);
+    const pendientes = boletasSinVerificar(emp.rut, periodo, tipo).filter((b) => !esIntento(b) && !yaVistas.has(`${b.tipo_sii}-${b.folio}`));
+    if (!pendientes.length) continue;
+    log(`  … Tipo ${tipo}: revisando ${pendientes.length} boletas aún no confirmadas en la API`);
     const t0 = Date.now();
     const resultados = await verificarBoletas(pendientes, consultar, { concurrencia: 5 });
-    const sinRespuesta = resultados.filter((x) => !x.codigo).length;
+    const sinRespuesta = resultados.filter((x) => !x.codigo || /^HTTP\b/.test(x.codigo)).length;
     const conProblema = guardarResultados(resultados, marcadas);
-    log(`  ✓ Tipo ${r.tipoSii}: ${conProblema.length} con problema en el SII` +
+    log(`  ✓ Tipo ${tipo}: ${conProblema.length} con problema en el SII` +
       `${sinRespuesta ? `, ${sinRespuesta} sin respuesta` : ''} (${Math.round((Date.now() - t0) / 1000)} s)`);
   }
 

@@ -1,7 +1,7 @@
 // Verificación de boletas una a una en la API de boletas del SII.
 //
-// El Registro de Ventas solo entrega el TOTAL mensual de boletas. Cuando Sisgen tiene más boletas
-// (o más monto) que el SII, se consultan todas las boletas del mes en la API para encontrar
+// El Registro de Ventas solo entrega el TOTAL mensual de boletas. En la revisión completa se consultan en la
+// API todas las boletas del mes que aún no se han confirmado (cada una una sola vez), para encontrar
 // exactamente cuáles no llegaron (FAU), llegaron con otros datos (DNK) o están anuladas (FAN).
 // La API responde rápido (~35.000 boletas en 2-3 minutos con 5 consultas en paralelo).
 

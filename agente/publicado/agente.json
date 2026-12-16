@@ -1,8 +1,8 @@
 {
-  "version": "1.9.0",
-  "archivo": "SisgenAgente-1.9.0.exe",
-  "sha256": "6d4d78360c5a75eb13dae229b1279b8440470119cefbe5d37ed32c3ab78daf25",
-  "firma": "OhOfUoUsuM3YvzCdjlAee0nTqAYHsuvkmNRZplhVt/PmheZwIWRvzaMUOnkUFVNKjzoYinc9POL8/HBaO3VlIggvB8TWXUVO97YS+sriEeoYCkdNDhOG/6vePzPxQmAHo6s3XH9vg4f6OEOesnzUiJy1bxG08fPI3BltM3S4vwVvMcGRYndnqEfDl9hqAtX2DH3gZvc6Xq38knmXU8/8vhK0GM8mqPz9+jwKwPjlB27V9rpnTpUKvRbGtXK/znYTjjQOMJK7xjKaNu6Qb0/1o2x7C3sXm79e0XkAvYlBGgH+1hYM3kqfTL1HScWce8HaVa3mAT0esbkO8HC5OvrUT6yi9AUDTOlXkattRy+gfRgcdI4rAYVSG/yMAOQu9JS15UyEKQXdovwuBZXC261wvULxZlSuRsr0uYbpzCDC8LDyWHpGbmiJOEtsE181+v+euMhjDAhkAr8X1/pzJ4EChlmUZMubAXpsoQTiUkNEcvHbmPwazIUd7U0ZjcdOGpd6",
+  "version": "1.9.1",
+  "archivo": "SisgenAgente-1.9.1.exe",
+  "sha256": "3938a0af07762c1e95800cc103a70abef98b1ce4bb9cb8260930e790bd287838",
+  "firma": "iT0565LvfIedE4s49huahWmn71WtezgN/ieYySadWq8ofB9L0QR/FjphNPjns2b1piVRfSl0K6FiDrnph/Gn6OpdeJAAaz2MEH0MqDSpSI9Z7EdJYHqZOtOqlOgEMTJ7V7W5n4fCkNC1ijskNUvW6+KKGoX/TQNHWPovShKjwD9z3uWy4HqLi7zshjxmAqS6alNitfrkhxHK91QF3ZL/3wkOnZz0WnDBC5LKzrFmu9Xr3HVxBB2f9UAzqsXfJnOtWXLouxNU8ESjcCWZ6Af/aJvoqmQHaWQ2AljzGQ59/L9m83dhFB4QQrRve4HhrMWbPrIvscZtGPU8+wGtPgIc4uOLdhk2eY6HqVAupKWSeGvJx3s+Ju+GA/2EsLs8dDO7PQE2vel+6FCrsfcknAgM6JpXv/Z4DdvR5Xe997Nrt/LNMS+jmmyy5P0gM/t+rG6a0qrD7C/4bgyYitJiEZLqRtbQBjS/SmsPFxlklzlFgdnZaVLsOHi/G8K6yr4700se",
   "agentes": "todos",
-  "publicado_en": "2026-12-14T19:05:30.714Z"
+  "publicado_en": "2026-12-15T15:59:13.834Z"
 }

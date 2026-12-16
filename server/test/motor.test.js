@@ -340,3 +340,21 @@ test('boleta sin Track ID en una sucursal que informa sus envíos: Sisgen no la 
   const hoy = cuadrar([{ ...bol30(1, 1000) }, { ...bol30(2, 2000) }], [], { envios, hoy: '2026-11-30' });
   assert.notEqual(estadoDe(hoy, 2), ESTADOS.FALTA_EN_SII);
 });
+
+test('boleta con "datos no coinciden" (DNK) en el SII: alerta alta y clara, no "aceptado con reparos"', () => {
+  const docs = [{ tipo_sii: 39, tipo_sisgen: 'BE', folio: 500, total: 1400, sucursal: 'A', fecha: '2026-11-10', sin_xml: 1 }];
+  const sii = [{ tipo_sii: 39, folio: 500, total: 1400, estado: 'REPARO',
+    motivo: 'Documento Recibido por el SII pero Datos NO Coinciden con los registrados (DNK)', fuente: 'API_BOLETA' }];
+  const r = cuadrar(docs, sii, { tiposConsultados: new Set([39]) });
+  const a = r.alertas.filter((x) => x.folio === 500);
+  assert.equal(a.length, 1);
+  assert.equal(a[0].codigo, ESTADOS.REPARO);
+  assert.equal(a[0].nivel, 'alta');
+  assert.equal(a[0].datosDistintos, true);
+  assert.equal(a[0].titulo, 'Datos no coinciden con el SII');
+  assert.match(a[0].motivo, /llamar a soporte/);
+  // Un reparo de verdad sigue igual
+  const r2 = cuadrar([sg(33, 4, 1000)], [si(33, 4, 1000, 'REPARO', 'Aceptado con reparos (RLV)')]);
+  assert.equal(r2.alertas[0].titulo, 'Aceptado con reparos');
+  assert.equal(r2.alertas[0].nivel, 'media');
+});

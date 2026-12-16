@@ -111,6 +111,18 @@ CREATE TABLE IF NOT EXISTS docs_sii (
 );
 CREATE INDEX IF NOT EXISTS ix_sii_periodo ON docs_sii (rut_emisor, periodo);
 
+-- Boletas que la API de boletas del SII confirmó (DOK) con la fecha y el monto de Sisgen: no se vuelven a
+-- consultar. Si en Sisgen cambia la fecha o el monto, se consultan de nuevo.
+CREATE TABLE IF NOT EXISTS boletas_verificadas (
+  rut_emisor     TEXT NOT NULL,
+  tipo_sii       INTEGER NOT NULL,
+  folio          INTEGER NOT NULL,
+  fecha          TEXT,
+  total          REAL,
+  verificado_en  TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (rut_emisor, tipo_sii, folio)
+);
+
 -- ===== Acceso al portal =====
 -- Cliente = la empresa (grupo) con que trabaja Sisgen; agrupa una o varias razones sociales.
 CREATE TABLE IF NOT EXISTS clientes (
@@ -1001,6 +1013,37 @@ export function docSisgen(rut, tipoSii, folio) {
         WHERE rut_emisor = ? AND tipo_sii = ? AND folio = ? AND en_blanco = 0 ORDER BY periodo DESC LIMIT 1`
     )
     .get(rut, tipoSii, folio) ?? null;
+}
+
+/**
+ * Boletas de Sisgen del periodo y tipo que aún no se han confirmado en la API de boletas del SII con su fecha y
+ * monto actuales (las nuevas, y las que cambiaron en Sisgen después de confirmarlas).
+ */
+export function boletasSinVerificar(rut, periodo, tipoSii) {
+  return getDb()
+    .prepare(
+      `SELECT d.tipo_sii, d.folio, d.fecha, d.total, d.rut_receptor, d.sin_xml, s.nombre AS sucursal FROM docs_sisgen d
+         JOIN sucursales s ON s.id = d.sucursal_id
+         LEFT JOIN boletas_verificadas v ON v.rut_emisor = d.rut_emisor AND v.tipo_sii = d.tipo_sii AND v.folio = d.folio
+        WHERE d.rut_emisor = ? AND d.periodo = ? AND d.tipo_sii = ? AND d.fecha IS NOT NULL
+          AND (v.folio IS NULL OR v.fecha IS NOT d.fecha OR abs(coalesce(v.total, 0) - coalesce(d.total, 0)) > 1)
+        ORDER BY d.folio`
+    )
+    .all(rut, periodo, tipoSii);
+}
+
+/** Anota boletas confirmadas por la API de boletas (DOK) con la fecha y el monto con que se consultaron. */
+export function marcarBoletasVerificadas(rut, boletas) {
+  if (!boletas.length) return 0;
+  return transaccion((d) => {
+    const up = d.prepare(
+      `INSERT INTO boletas_verificadas (rut_emisor, tipo_sii, folio, fecha, total) VALUES (?,?,?,?,?)
+       ON CONFLICT(rut_emisor, tipo_sii, folio) DO UPDATE SET fecha = excluded.fecha, total = excluded.total,
+         verificado_en = datetime('now')`
+    );
+    for (const b of boletas) up.run(rut, b.tipo_sii, b.folio, b.fecha ?? null, b.total ?? 0);
+    return boletas.length;
+  });
 }
 
 /** Boletas del periodo que la API de boletas dejó con algún problema (se vuelven a consultar). */

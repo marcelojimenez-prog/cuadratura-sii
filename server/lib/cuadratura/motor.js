@@ -301,10 +301,18 @@ export function cuadrar(docsSisgen, docsSii, opciones = {}) {
   } : {});
   for (const d of documentos) {
     if (!NIVEL[d.estado]) continue;
+    // DNK: el SII tiene un documento con ese folio pero con otra fecha, monto o receptor (p. ej. se modificó
+    // después de enviarlo, o su XML quedó dañado y lo que llegó al SII es otra cosa). No es un "reparo".
+    const datosDistintos = d.estado === ESTADOS.REPARO && /\(DNK\)/.test(d.motivo ?? '');
     alertas.push({
-      nivel: NIVEL[d.estado], codigo: d.estado, titulo: TEXTO[d.estado],
+      nivel: datosDistintos ? 'alta' : NIVEL[d.estado], codigo: d.estado,
+      titulo: datosDistintos ? 'Datos no coinciden con el SII' : TEXTO[d.estado],
       tipoSii: d.tipoSii, tipoNombre: d.tipoNombre, folio: d.folio,
-      sucursal: d.sucursal, motivo: d.motivo, monto: d.montoSisgen ?? d.montoSii,
+      sucursal: d.sucursal, monto: d.montoSisgen ?? d.montoSii,
+      motivo: datosDistintos
+        ? 'El SII recibió este folio con otros datos (monto, fecha o receptor) que los de Sisgen: llamar a soporte'
+        : d.motivo,
+      ...(datosDistintos ? { datosDistintos: true } : {}),
       ...republicar(d),
     });
   }
