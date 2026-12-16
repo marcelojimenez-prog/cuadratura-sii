@@ -137,7 +137,24 @@ export function activarAgente(sucursalId, activo) {
  * el agente que se instale en el equipo nuevo toma su lugar en la sucursal (los documentos no se tocan).
  */
 export function activarAgentePorId(id, activo) {
+  // Una llave de instalación que nunca se usó no tiene nada que guardar: desactivarla la borra
+  if (!activo && getDb().prepare(`DELETE FROM agentes WHERE id = ? AND ${SIN_USAR}`).run(id).changes > 0) return true;
   return getDb().prepare('UPDATE agentes SET activo = ? WHERE id = ?').run(activo ? 1 : 0, id).changes > 0;
+}
+
+// Llave de instalación sin usar: ningún equipo se ha conectado con ella (no tiene sucursal ni contacto)
+const SIN_USAR = 'sucursal_id IS NULL AND ultimo_contacto IS NULL';
+export const DIAS_LLAVE_SIN_USAR = 7;
+
+/**
+ * Borra las llaves de instalación que nadie usó: las desactivadas y las que llevan más de
+ * DIAS_LLAVE_SIN_USAR días esperando (cada clic en "Llave de instalación" crea una; las que sobran
+ * quedaban para siempre en "Agentes instalados" sin datos). Los agentes que alguna vez se conectaron no se tocan.
+ */
+export function borrarLlavesSinUsar(dias = DIAS_LLAVE_SIN_USAR) {
+  return getDb()
+    .prepare(`DELETE FROM agentes WHERE ${SIN_USAR} AND (activo = 0 OR creado_en < datetime('now', ?))`)
+    .run(`-${dias} days`).changes;
 }
 
 /** Agente (con su sucursal y RUT) que corresponde a una llave vigente, o null. */

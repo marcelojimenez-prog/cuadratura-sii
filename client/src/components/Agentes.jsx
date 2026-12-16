@@ -26,6 +26,14 @@ export default function Agentes({ abrirCliente }) {
     return () => clearInterval(t);
   }, []);
 
+  const borrarLlave = (a) => {
+    if (!window.confirm(`¿Borrar esta llave de instalación de ${a.cliente ?? 'este cliente'}? Ningún equipo se ha conectado con ella; `
+      + 'si alguien la tiene copiada, dejará de funcionar.')) return;
+    api(`/api/admin/agentes/${a.id}`, { metodo: 'PATCH', cuerpo: { activo: false } })
+      .then(() => setLista((l) => l.filter((x) => x.id !== a.id)))
+      .catch((e) => window.alert(`No se pudo borrar: ${e.message}`));
+  };
+
   const cambiarActivo = (a) => {
     const nombre = `${a.cliente ?? a.razonSocial ?? 'este cliente'}${a.sucursal ? ` · ${a.sucursal}` : ''}`;
     if (a.activo && !window.confirm(`¿Desactivar el agente de ${nombre}${a.equipo ? ` (equipo ${a.equipo})` : ''}?
@@ -137,11 +145,12 @@ export default function Agentes({ abrirCliente }) {
                                 {a.clienteId
                                   ? <button type="button" className="btn btn-link p-0 text-start fw-semibold text-decoration-none" onClick={() => abrirCliente(a.clienteId)}>{a.cliente}</button>
                                   : <span className="fw-semibold">{a.cliente ?? '—'}</span>}
-                                <div className="small text-secondary">{a.razonSocial ?? 'Aún no se conecta'}{a.rut && ` · ${formatoRut(a.rut)}`}</div>
+                                <div className="small text-secondary">{a.sinUsar ? 'Llave de instalación' : a.razonSocial ?? '—'}{a.rut && ` · ${formatoRut(a.rut)}`}</div>
                               </td>
                               <td>{a.sucursal ?? '—'}</td>
                               <td>
-                                {!a.activo ? <span className="badge text-bg-secondary">Desactivado</span>
+                                {a.sinUsar ? <span className="badge text-bg-light border" title="Se borra sola si en 7 días nadie instala el agente con ella">Llave sin usar</span>
+                                  : !a.activo ? <span className="badge text-bg-secondary">Desactivado</span>
                                   : !a.ultimoContacto ? <span className="badge text-bg-warning">Sin conectar</span>
                                   : enLinea(a) ? <span className="badge text-bg-success">En línea</span>
                                   : <span className="badge text-bg-danger">Sin conexión {haceCuanto(a.ultimoContacto)}</span>}
@@ -166,11 +175,16 @@ export default function Agentes({ abrirCliente }) {
                               <td className="small">{a.historial === 'terminado' ? 'Completo' : a.historial ?? '—'}</td>
                               <td className="small text-secondary">{a.equipo ?? '—'}{a.version && <div>v{a.version}</div>}</td>
                               <td className="text-end">
+                                {a.sinUsar ? (
+                                  <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => borrarLlave(a)}
+                                    title="Nadie ha instalado el agente con esta llave">Borrar</button>
+                                ) : (
                                 <button type="button" className={`btn btn-sm ${a.activo ? 'btn-outline-secondary' : 'btn-outline-success'}`}
                                   onClick={() => cambiarActivo(a)}
                                   title={a.activo ? 'Desactivar (por ejemplo, si el cliente cambió de equipo)' : 'Volver a activar este agente'}>
                                   {a.activo ? 'Desactivar' : 'Activar'}
                                 </button>
+                                )}
                               </td>
                             </tr>
                           ))}

@@ -12,7 +12,7 @@ import { listarSolicitudes, solicitudesPendientes, aprobarSolicitud, rechazarSol
 import { listarCorreos, configCorreo } from '../correo.js';
 import { listarEmpresas, getDb, anotarErrorSii } from '../db.js';
 import { estadoEmpresa, filaCliente, sucursalesEstado, numeroRut, gravedadEmpresa } from '../lib/cuadratura/resumen.js';
-import { generarLlaveAgente, generarLlaveInstalacion, activarAgente, activarAgentePorId } from '../agentes.js';
+import { generarLlaveAgente, generarLlaveInstalacion, activarAgente, activarAgentePorId, borrarLlavesSinUsar } from '../agentes.js';
 import { sincronizarEmpresa } from '../lib/sii/sincronizar.js';
 import { clienteRemoto } from '../lib/sii/clientes.js';
 import { agenteDisponible, estadoCertificado } from '../lib/sii/remoto.js';
@@ -51,6 +51,7 @@ r.get('/instalador-agente', (_req, res) => {
 
 /** Todos los agentes instalados, con su estado (para la pantalla "Agentes instalados"). */
 r.get('/agentes', (_req, res) => {
+  borrarLlavesSinUsar();
   const filas = getDb().prepare(
     `SELECT a.id, a.sucursal_id, a.activo, a.ultimo_contacto, a.version, a.equipo, a.ultimo_error, a.historial, a.creado_en, a.certificado, a.ventas_mes,
             s.nombre AS sucursal, e.rut, e.razon_social, COALESCE(c.id, ci.id) AS cliente_id, COALESCE(c.nombre, ci.nombre) AS cliente
@@ -79,6 +80,8 @@ r.get('/agentes', (_req, res) => {
     // El certificado de cada agente (cada sucursal puede tener su propia carpeta de certificado)
     certificado: a.certificado ?? (a.rut ? estadoCertificado(a.rut) : null),
     creadoEn: a.creado_en, ventasMes: a.ventas_mes,
+    // Llave de instalación con la que aún no se conecta ningún equipo
+    sinUsar: !a.sucursal_id && !a.ultimo_contacto,
     movimiento: movimiento(a.sucursal_id),
   })));
 });
