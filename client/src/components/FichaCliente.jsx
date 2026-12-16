@@ -22,7 +22,7 @@ export default function FichaCliente({ clienteId, abrir, volver, irAAdmin }) {
   };
 
   const llaveInstalacion = async () => {
-    if (!window.confirm(`¿Generar una llave de instalación para ${datos.cliente.nombre}? Sirve para instalar el agente en un servidor nuevo: al conectarse, la razón social y la sucursal se crean solas.`)) return;
+    if (!window.confirm(`¿Generar una llave de instalación para ${datos.cliente.nombre}? Sirve para instalar el agente en un servidor nuevo: al conectarse, la razón social y la sucursal se crean solas. Si en 7 días no se usa, se borra sola.`)) return;
     try {
       setLlave(await api(`/api/admin/clientes/${clienteId}/llave-instalacion`, { metodo: 'POST' }));
     } catch (e) { setError(e.message); }
