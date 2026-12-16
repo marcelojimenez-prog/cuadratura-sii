@@ -1,6 +1,7 @@
 // Panel de administración (solo usuarios Sisgen con rol admin).
 import { Router } from 'express';
 import { requiereAdmin } from './auth.js';
+import { lentitud } from '../lentitud.js';
 import {
   guardarCliente, buscarCliente, actualizarCliente, asignarEmpresa, listarClientes, listarEmpresasAdmin,
   listarUsuariosAdmin, crearUsuario, buscarUsuario, usuarioPorId, actualizarUsuario, activarUsuario, fijarClave,
@@ -146,6 +147,9 @@ r.patch('/sucursales/:id/agente', (req, res) => {
 });
 
 /** Todo lo que necesita el panel en una sola llamada. */
+/** Registro de lentitud (pantallas lentas, tareas pesadas y momentos en que el portal no pudo atender). */
+r.get('/lentitud', (_req, res) => res.json(lentitud()));
+
 r.get('/datos', (_req, res) => {
   res.json({
     clientes: listarClientes().map((c) => ({ id: c.id, nombre: c.nombre, activo: !!c.activo, empresas: c.empresas.length, usuarios: c.usuarios.length })),

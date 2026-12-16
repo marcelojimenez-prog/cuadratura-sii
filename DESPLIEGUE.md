@@ -199,3 +199,11 @@ Llega al servidor con el `git pull` del punto 9 y los agentes instalados se actu
 (cada uno comprueba la firma de Sisgen antes de instalar). No hay que copiar nada a mano.
 `data/actualizaciones/` queda solo para pruebas piloto con algunos agentes (`--solo`).
 - Certificados `.pfx` de clientes: las consultas al SII las hace cada agente con el certificado de su sucursal.
+
+## Si el portal anda lento
+
+El portal anota lo que lo frena (pantallas que tardan más de 1,5 s, tareas pesadas y momentos en que no pudo
+atender a nadie, con lo que estaba haciendo):
+- En la consola o el registro del servicio: líneas que empiezan con `[lento]`.
+- Con sesión de administrador, abriendo `https://<dirección del portal>/api/admin/lentitud`: un resumen de lo
+  que más se repite y las últimas 200 anotaciones. Se borra al reiniciar el portal.
