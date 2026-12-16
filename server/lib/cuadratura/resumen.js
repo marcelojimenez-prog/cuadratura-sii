@@ -2,8 +2,9 @@
 import {
   docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, xmlOtrosMesesPorSucursal, resumenSii, sincronizacionSii, errorSii, foliosExternos, huellaDatos,
   sucursalesConLectura, ultimoFolioUsado, registradosEnOtroMes, registradosEnSuMes, enBlancoConSiiEnSuMes, enviosSii, resultadosEnvioPeriodo, respaldosDocumentos,
-  foliosEnOtrosPeriodos, ultimaVentaSucursales,
+  foliosEnOtrosPeriodos, ultimaVentaSucursales, listarEmpresas,
 } from '../../db.js';
+import { medir } from '../../lentitud.js';
 import { TIPOS_A_CUADRAR, NOMBRES_SII } from '../sisgen/tipos.js';
 import { alertasVencimiento, marcarFoliosVencidos, marcarDocumentosVencidos } from '../sii/vigenciaCaf.js';
 import { cuadrar } from './motor.js';
@@ -45,7 +46,12 @@ export function detallarOtroMes(a, filas) {
 }
 
 /** Resultado completo de cuadratura de una razón social en un periodo. */
+/** Cuadratura completa de una razón social en un mes (medida: con meses grandes ocupa al servidor un rato). */
 export function calcularCuadratura(rut, periodo) {
+  return medir(`cuadratura ${rut} ${periodo}`, () => calcularCuadraturaSinMedir(rut, periodo));
+}
+
+function calcularCuadraturaSinMedir(rut, periodo) {
   const sinc = sincronizacionSii(rut, periodo);
   const otrosMeses = xmlOtrosMeses(rut, periodo);
   const respaldos = respaldosDocumentos(rut);
@@ -220,13 +226,77 @@ const cache = new Map();
 export const esPrincipal = (a) => a.codigo === 'RESUMEN_DIFERENTE' || (a.nivel !== 'baja' && a.folio != null && !a.folioHasta
   && !['SALTO_FOLIO', 'FOLIO_OTRO_MES', 'FOLIOS_FUERA_DE_SISGEN'].includes(a.codigo));
 
-export function resumenPeriodo(rut, periodo) {
+// Con decenas de agentes enviando datos, casi siempre hay algo nuevo y recalcular al abrir la pantalla la hacía
+// esperar varios segundos. Ahora se muestra al instante lo último calculado y, si llegaron datos nuevos, se
+// recalcula por detrás (una razón social a la vez): la próxima visita ya lo ve. Los datos se revisan como
+// máximo cada REVISAR_CADA_MS. Solo la primera vez (sin nada calculado) se espera el cálculo.
+const REVISAR_CADA_MS = 30 * 1000;
+const porRecalcular = new Set(); // 'rut|periodo'
+let recalculando = false;
+
+export function resumenPeriodo(rut, periodo, { alInstante = true } = {}) {
   const clave = `${rut}|${periodo}`;
-  const huella = huellaDatos(rut, periodo);
   const enCache = cache.get(clave);
-  if (enCache?.huella === huella) return enCache.valor;
+  const ahora = Date.now();
+  if (enCache && alInstante && ahora - enCache.revisado < REVISAR_CADA_MS) return enCache.valor;
+  const huella = huellaDatos(rut, periodo);
+  if (enCache?.huella === huella) { enCache.revisado = ahora; return enCache.valor; }
+  if (enCache && alInstante) {
+    enCache.revisado = ahora;
+    recalcularDespues(rut, periodo);
+    return enCache.valor;
+  }
+  const valor = calcularResumen(rut, periodo);
+  cache.set(clave, { huella, valor, revisado: ahora });
+  return valor;
+}
+
+/** Recalcula por detrás (sin que nadie espere) el resumen de una razón social y mes. */
+export function recalcularDespues(rut, periodo) {
+  porRecalcular.add(`${rut}|${periodo}`);
+  if (!recalculando) siguienteRecalculo();
+}
+
+function siguienteRecalculo() {
+  const clave = porRecalcular.values().next().value;
+  if (!clave) { recalculando = false; return; }
+  recalculando = true;
+  porRecalcular.delete(clave);
+  // Una pausa entre cada una: entremedio el servidor atiende las pantallas que estén esperando
+  const t = setTimeout(() => {
+    const [rut, periodo] = clave.split('|');
+    try {
+      const huella = huellaDatos(rut, periodo); // antes de calcular: si algo llega mientras tanto, se recalcula de nuevo
+      cache.set(clave, { huella, valor: calcularResumen(rut, periodo), revisado: Date.now() });
+    } catch (e) {
+      console.error(`[resumen] ${clave}: ${e.message}`);
+    }
+    siguienteRecalculo();
+  }, 50);
+  t.unref?.();
+}
+
+/** Olvida lo calculado (p. ej. después de "Actualizar con el SII", para que la pantalla muestre lo nuevo). */
+export function olvidarResumen(rut, periodo) {
+  cache.delete(`${rut}|${periodo}`);
+}
+
+/** Al encender el servidor: deja calculado lo que muestran el inicio y "Qué revisar" de cada razón social. */
+export function precalcularResumenes() {
+  try {
+    for (const e of listarEmpresas()) {
+      for (const p of new Set([periodoPorDefecto(e), e.ultimoPeriodoSisgen ?? e.periodos[0]])) {
+        if (p && e.periodos.includes(p)) recalcularDespues(e.rut, p);
+      }
+    }
+  } catch (e) {
+    console.error(`[resumen] precálculo: ${e.message}`);
+  }
+}
+
+function calcularResumen(rut, periodo) {
   const c = calcularCuadratura(rut, periodo);
-  const valor = {
+  return {
     siiConsultadoEn: c.siiConsultadoEn,
     siiError: c.siiError,
     documentos: c.resumen.documentos,
@@ -239,8 +309,6 @@ export function resumenPeriodo(rut, periodo) {
     // Lo mismo que cuenta la pestaña "Qué revisar": documentos con problemas y el total del mes que no cuadra
     porRevisar: c.alertas.filter(esPrincipal).length,
   };
-  cache.set(clave, { huella, valor });
-  return valor;
 }
 
 /** Estado de una razón social en el periodo pedido (o en su último periodo con datos). */

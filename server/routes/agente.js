@@ -12,6 +12,7 @@ import { mesesACuadrar } from '../lib/sii/vigenciaCaf.js';
 import { rangosCaf, blancosSinRespaldo, guardarRespaldos } from '../db.js';
 import { armarRespaldo, armarDesdeDt } from '../lib/sisgen/respaldo.js';
 import { consultarAhora } from '../programador.js';
+import { medir } from '../lentitud.js';
 import { registrarCorreccion, registrarReenvio, mesesUrgentes, mesRecibido } from '../correcciones.js';
 import { actualizacionPara, archivoActualizacion, publicaciones, listoParaActualizar } from '../actualizaciones.js';
 
@@ -31,7 +32,8 @@ r.use((req, res, next) => {
   if (!agente) return res.status(401).json({ error: 'Llave de agente no válida' });
   if (!agente.activo) return res.status(403).json({ error: 'Agente desactivado en el portal' });
   req.agente = agente;
-  next();
+  // Lo que hace el portal con lo que envía el agente queda medido (ver server/lentitud.js)
+  medir(`agente ${agente.sucursal ?? agente.id}: ${req.method} ${req.path}`, next);
 });
 
 const conErrores = (fn) => (req, res, next) => {

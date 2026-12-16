@@ -8,6 +8,7 @@ import { sincronizarEmpresa } from './lib/sii/sincronizar.js';
 import { clienteLocal, clienteRemoto } from './lib/sii/clientes.js';
 import { agenteDisponible } from './lib/sii/remoto.js';
 import { pedirVentas } from './correcciones.js';
+import { olvidarResumen } from './lib/cuadratura/resumen.js';
 
 /** Agentes activos de la razón social que se conectaron hace poco (los apagados no se esperan). */
 export function agentesConectados(rut) {
@@ -62,6 +63,6 @@ export function iniciarConsulta(rut, periodo, { cliente = clienteSii(rut), ahora
       c.error = 'El SII no respondió la consulta. Inténtalo de nuevo en unos minutos.';
       anotarErrorSii(rut, periodo, e.message);
     })
-    .finally(() => { c.fin = Date.now(); });
+    .finally(() => { c.fin = Date.now(); olvidarResumen(rut, periodo); });
   return c.promesa;
 }
