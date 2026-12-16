@@ -18,6 +18,9 @@ function emitidoEn(a) {
 /** La explicación sin la lista de productos ("Llevaba: …"): eso se ve con "Ver qué llevaba". */
 const motivoCorto = (m) => m.split(/\.\s*Llevaba:/)[0];
 
+/** Folios sin utilizar: basta con la etiqueta (el folio ya está en su columna). Los vencidos sí explican qué hacer. */
+const sinTextoExtra = (a) => a.codigo === 'SALTO_FOLIO' && !a.folioVencido;
+
 /** Qué pasa, en pocas palabras. */
 export function fraseAlerta(a) {
   if (a.folioVencido) return a.codigo === 'SALTO_FOLIO' ? 'Folios vencidos: anular en el SII' : 'CAF vencido: anular en el SII';
@@ -33,7 +36,7 @@ export function fraseAlerta(a) {
     case 'FOLIO_DUPLICADO': return 'Folio usado dos veces';
     case 'FOLIO_DE_OTRA_SUCURSAL': return 'Folio de otra sucursal';
     case 'FOLIO_SIN_CAF': return 'Folio sin CAF';
-    case 'SALTO_FOLIO': return 'Folios sin emitir';
+    case 'SALTO_FOLIO': return a.folioHasta ? 'Folios sin utilizar' : 'Folio sin utilizar';
     case 'FOLIO_OTRO_MES': return emitidoEn(a);
     case 'FOLIOS_FUERA_DE_SISGEN': return 'Emitidos fuera de Sisgen';
     case 'FOLIOS_POR_VENCER': return `Folios por vencer (${numero(a.sinUsar)} sin usar)`;
@@ -195,7 +198,7 @@ export default function Alertas({ alertas, irADocumentos, irABuscar, rut, inform
                 <td className="tabla-num col-total text-nowrap">{a.monto != null ? pesos(a.monto) : ''}</td>
                 <td title={a.motivo ?? ''}>
                   <span className={`badge text-bg-${informativo ? 'secondary' : COLOR_NIVEL[a.nivel]}`}>{fraseAlerta(a)}</span>
-                  {a.motivo && <div className="small text-secondary motivo-alerta mt-1">{motivoCorto(a.motivo)}</div>}
+                  {a.motivo && !sinTextoExtra(a) && <div className="small text-secondary motivo-alerta mt-1">{motivoCorto(a.motivo)}</div>}
                   {a.respaldo?.encontrado && (
                     <div className="small">
                       <a href={urlDocumentoEnBlanco(rut, a.respaldo.tipoSisgen, a.folio)} target="_blank" rel="noopener">Ver qué llevaba ↗</a>
