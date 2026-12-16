@@ -87,3 +87,36 @@ test('rechazado al enviarlo pero ya incluido en el total del SII: no se pide rep
   total(1);
   assert.equal(calcularCuadratura(r2, MES).rechazosEnvio, null);
 });
+
+test('"Actualizar con el SII" trae primero las ventas de Sisgen: lo eliminado en Sisgen se va al momento', async () => {
+  const MES2 = '2026-08';
+  reemplazarDocsSisgen(suc, MES2, [boleta(30, { fecha: '2026-08-10' }), boleta(31, { fecha: '2026-08-10', sinXml: true })]);
+  assert.ok(calcularCuadratura(RUT, MES2).alertas.some((a) => a.folio === 31));
+  // El agente "envía" las ventas del mes, ya sin la boleta 31 (se eliminó en Sisgen)
+  let etapaMientras = null;
+  const pedir = async (agentes, periodo) => {
+    etapaMientras = estadoConsulta(RUT, periodo).etapa;
+    reemplazarDocsSisgen(suc, periodo, [boleta(30, { fecha: '2026-08-10' })]);
+    return { pedidas: agentes.length, recibidas: agentes.length };
+  };
+  await iniciarConsulta(RUT, MES2, { cliente, agentes: [1], pedir });
+  assert.equal(etapaMientras, 'ventas');
+  const e = estadoConsulta(RUT, MES2);
+  assert.deepEqual(e.ventas, { pedidas: 1, recibidas: 1 });
+  assert.equal(e.etapa, null);
+  assert.equal(calcularCuadratura(RUT, MES2).alertas.some((a) => a.folio === 31), false);
+});
+
+test('pedir ventas: espera a que el agente envíe el mes; sin respuesta sigue igual; no repite la consulta al SII', async () => {
+  const { pedirVentas, mesRecibido, mesesUrgentes, registrarCorreccion, _limpiar } = await import('../correcciones.js');
+  const espera = pedirVentas([7, 8], '2026-07', 300);
+  assert.deepEqual(mesesUrgentes(7), ['2026-07']); // va en la respuesta del próximo /hola
+  // El agente 7 envía el mes; el 8 (antiguo o lento) no responde a tiempo
+  assert.equal(mesRecibido({ id: 7, rut: RUT }, '2026-07'), false); // pedido a mano: no programa otra consulta al SII
+  assert.deepEqual(await espera, { pedidas: 2, recibidas: 1 });
+  assert.deepEqual(mesesUrgentes(7), []);
+  // Un documento corregido sí programa la consulta al SII cuando llega el mes
+  registrarCorreccion({ id: 9, rut: RUT }, ['2026-07']);
+  assert.equal(mesRecibido({ id: 9, rut: RUT }, '2026-07'), true);
+  _limpiar();
+});
