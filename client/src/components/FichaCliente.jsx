@@ -21,6 +21,17 @@ export default function FichaCliente({ clienteId, abrir, volver, irAAdmin }) {
     } catch (e) { setError(e.message); }
   };
 
+  const eliminarSucursal = async (s) => {
+    if (!window.confirm(`¿Eliminar la sucursal ${s.nombre}?\n\nÚsalo solo si se creó por error (por ejemplo, un agente instalado de más). `
+      + 'Se borran sus ventas en el portal y su agente; en Sisgen no se toca nada. No se puede deshacer.')) return;
+    try {
+      await api(`/api/admin/sucursales/${s.id}`, { metodo: 'DELETE' });
+      setRecargar((n) => n + 1);
+    } catch (e) {
+      window.alert(`No se pudo eliminar: ${e.message}`);
+    }
+  };
+
   const llaveInstalacion = async () => {
     if (!window.confirm(`¿Generar una llave de instalación para ${datos.cliente.nombre}? Sirve para instalar el agente en un servidor nuevo: al conectarse, la razón social y la sucursal se crean solas. Si en 7 días no se usa, se borra sola.`)) return;
     try {
@@ -100,7 +111,7 @@ export default function FichaCliente({ clienteId, abrir, volver, irAAdmin }) {
                   <button type="button" className="btn btn-link p-0 align-baseline" onClick={() => irAAdmin('empresas')}>asigna una existente</button>.
                 </div>
               )}
-              {datos.razones.map((e) => <RazonSocial key={e.rut} e={e} abrir={abrir} generarLlave={generarLlave} />)}
+              {datos.razones.map((e) => <RazonSocial key={e.rut} e={e} abrir={abrir} generarLlave={generarLlave} eliminarSucursal={eliminarSucursal} />)}
             </div>
             <div className="col-lg-4">
               <h2 className="h6 text-uppercase text-secondary mb-2">Usuarios del cliente</h2>
@@ -146,7 +157,7 @@ function Kpi({ etiqueta, valor, sub, color }) {
   );
 }
 
-function RazonSocial({ e, abrir, generarLlave }) {
+function RazonSocial({ e, abrir, generarLlave, eliminarSucursal }) {
   const est = ESTADO_CLIENTE[e.estado];
   return (
     <div className="card tarjeta mb-3">
@@ -194,6 +205,12 @@ function RazonSocial({ e, abrir, generarLlave }) {
               <button type="button" className="btn btn-link btn-sm p-0" onClick={() => generarLlave(s)}>
                 {s.agente ? 'Nueva llave' : 'Conectar agente'}
               </button>
+              {!s.agente?.activo && (
+                <button type="button" className="btn btn-link btn-sm p-0 text-danger" onClick={() => eliminarSucursal(s)}
+                  title="Para una sucursal creada por error (su agente debe estar desactivado)">
+                  Eliminar
+                </button>
+              )}
             </span>
           </li>
         ))}
