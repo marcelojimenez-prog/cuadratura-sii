@@ -121,11 +121,40 @@ function renombrarSiCambio(agente, empresa) {
  */
 function sucursalParecida(d, rut, codigo) {
   const todas = d.prepare('SELECT id, codigo FROM sucursales WHERE rut_empresa = ?').all(rut);
-  const exacta = todas.find((s) => s.codigo === codigo);
+  const sinSeparar = (c) => c.replace(/_/g, '');
+  const exacta = todas.find((s) => s.codigo === codigo) ?? todas.find((s) => sinSeparar(s.codigo) === sinSeparar(codigo));
   if (exacta) return exacta.id;
   const parte = (a, b) => b.length >= 4 && (`_${a}_`).includes(`_${b}_`);
   const candidatas = todas.filter((s) => parte(codigo, s.codigo) || parte(s.codigo, codigo));
   return candidatas.length === 1 ? candidatas[0].id : null;
+}
+
+/**
+ * Elimina una sucursal creada por error (p. ej. un agente instalado de más que la duplicó): sus ventas, rangos
+ * de folios y su agente. Los documentos que se guardan uno por folio (XML, envíos, respaldo, compras) no se
+ * borran: quedan sin sucursal, porque son los mismos que tiene la sucursal verdadera.
+ * No se puede si su agente está activo (primero hay que desactivarlo).
+ * @returns {{ rut, nombre, documentos }}
+ */
+export function eliminarSucursal(sucursalId) {
+  return transaccion((d) => {
+    const s = d.prepare('SELECT id, nombre, rut_empresa FROM sucursales WHERE id = ?').get(sucursalId);
+    if (!s) throw conflicto('Sucursal no encontrada', 404);
+    if (d.prepare('SELECT 1 FROM agentes WHERE sucursal_id = ? AND activo = 1').get(s.id)) {
+      throw conflicto(`${s.nombre} tiene su agente activo: primero desactívalo en Agentes instalados`);
+    }
+    const documentos = d.prepare('SELECT COUNT(*) AS n FROM docs_sisgen WHERE sucursal_id = ?').get(s.id).n;
+    // Todas las tablas con sucursal (también las que se agreguen después)
+    const tablas = d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name);
+    for (const t of tablas) {
+      const col = d.prepare(`PRAGMA table_info("${t}")`).all().find((c) => c.name === 'sucursal_id');
+      if (!col || t === 'agentes') continue;
+      d.prepare(col.notnull ? `DELETE FROM "${t}" WHERE sucursal_id = ?` : `UPDATE "${t}" SET sucursal_id = NULL WHERE sucursal_id = ?`).run(s.id);
+    }
+    d.prepare('DELETE FROM agentes WHERE sucursal_id = ?').run(s.id);
+    d.prepare('DELETE FROM sucursales WHERE id = ?').run(s.id);
+    return { rut: s.rut_empresa, nombre: s.nombre, documentos };
+  });
 }
 
 export function activarAgente(sucursalId, activo) {

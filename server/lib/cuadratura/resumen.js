@@ -277,8 +277,9 @@ function siguienteRecalculo() {
 }
 
 /** Olvida lo calculado (p. ej. después de "Actualizar con el SII", para que la pantalla muestre lo nuevo). */
-export function olvidarResumen(rut, periodo) {
-  cache.delete(`${rut}|${periodo}`);
+export function olvidarResumen(rut, periodo = null) {
+  if (periodo) cache.delete(`${rut}|${periodo}`);
+  else for (const k of cache.keys()) if (k.startsWith(`${rut}|`)) cache.delete(k);
 }
 
 /** Al encender el servidor: deja calculado lo que muestran el inicio y "Qué revisar" de cada razón social. */

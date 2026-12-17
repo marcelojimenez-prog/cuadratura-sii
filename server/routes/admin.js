@@ -11,8 +11,9 @@ import { claveTemporal } from '../lib/auth/claves.js';
 import { listarSolicitudes, solicitudesPendientes, aprobarSolicitud, rechazarSolicitud, enviarBienvenida } from '../solicitudes.js';
 import { listarCorreos, configCorreo } from '../correo.js';
 import { listarEmpresas, getDb, anotarErrorSii } from '../db.js';
+import { olvidarResumen } from '../lib/cuadratura/resumen.js';
 import { estadoEmpresa, filaCliente, sucursalesEstado, numeroRut, gravedadEmpresa } from '../lib/cuadratura/resumen.js';
-import { generarLlaveAgente, generarLlaveInstalacion, activarAgente, activarAgentePorId, borrarLlavesSinUsar } from '../agentes.js';
+import { generarLlaveAgente, generarLlaveInstalacion, activarAgente, activarAgentePorId, borrarLlavesSinUsar, eliminarSucursal } from '../agentes.js';
 import { sincronizarEmpresa } from '../lib/sii/sincronizar.js';
 import { clienteRemoto } from '../lib/sii/clientes.js';
 import { agenteDisponible, estadoCertificado } from '../lib/sii/remoto.js';
@@ -117,6 +118,19 @@ const error = (res, status, msg) => res.status(status).json({ error: msg });
 
 // ---------- Agente Sisgen de cada sucursal ----------
 const sucursal = (sid) => getDb().prepare('SELECT id, nombre, rut_empresa FROM sucursales WHERE id = ?').get(sid) ?? null;
+
+/** Elimina una sucursal creada por error (con su agente desactivado). */
+r.delete('/sucursales/:id', (req, res) => {
+  try {
+    const r = eliminarSucursal(id(req.params.id));
+    olvidarResumen(r.rut);
+    console.log(`[admin] sucursal "${r.nombre}" de ${r.rut} eliminada (${r.documentos} documentos)`);
+    res.json(r);
+  } catch (e) {
+    if (!e.status) throw e;
+    error(res, e.status, e.message);
+  }
+});
 
 /** Genera (o reemplaza) la llave del agente de la sucursal. Se muestra una sola vez. */
 r.post('/sucursales/:id/agente', (req, res) => {
