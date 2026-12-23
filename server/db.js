@@ -545,6 +545,13 @@ export function docsSisgen(rut, periodo) {
     .all(rut, periodo);
 }
 
+/** Ids de las sucursales de una razón social cuyo agente está activo. */
+export function sucursalesConAgenteActivo(rut) {
+  return new Set(getDb()
+    .prepare('SELECT s.id FROM sucursales s JOIN agentes a ON a.sucursal_id = s.id WHERE s.rut_empresa = ? AND a.activo = 1')
+    .all(rut).map((s) => s.id));
+}
+
 /** Documento de Sisgen con la carpeta procesos de su sucursal (para ubicar XML y timbre). */
 export function documentoConSucursal(rut, tipoSii, folio, sucursal) {
   return getDb()
