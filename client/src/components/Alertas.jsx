@@ -47,6 +47,7 @@ export function fraseAlerta(a) {
 
 /** "BE N° 430.771", "BE N° 1.000 al 1.020" o "BE · total del mes". */
 export function documentoAlerta(a) {
+  if (a.codigo === 'SUCURSAL_REPETIDA') return a.sucursal;
   const s = SIGLA[a.tipoSii] ?? a.tipoNombre ?? '';
   if (a.folio == null) return `${s} · total del mes`;
   return a.folioHasta ? `${s} N° ${numero(a.folio)} al ${numero(a.folioHasta)}` : `${s} N° ${numero(a.folio)}`;
@@ -61,7 +62,7 @@ export const esDeDocumento = (a) => a.codigo === 'RESUMEN_DIFERENTE' || (a.nivel
   && !['SALTO_FOLIO', 'FOLIO_OTRO_MES', 'FOLIOS_FUERA_DE_SISGEN'].includes(a.codigo));
 
 /** "430.771", "1.000 al 1.020" o "Total del mes". */
-const folioAlerta = (a) => (a.folio == null ? 'Total del mes' : a.folioHasta ? `${numero(a.folio)} al ${numero(a.folioHasta)}` : numero(a.folio));
+const folioAlerta = (a) => (a.codigo === 'SUCURSAL_REPETIDA' ? '—' : a.folio == null ? 'Total del mes' : a.folioHasta ? `${numero(a.folio)} al ${numero(a.folioHasta)}` : numero(a.folio));
 const COLOR_NIVEL = { alta: 'danger', media: 'warning', baja: 'secondary' };
 
 const fechaCorta = (f) => (f ? `${f.slice(8, 10)}-${f.slice(5, 7)}` : '');

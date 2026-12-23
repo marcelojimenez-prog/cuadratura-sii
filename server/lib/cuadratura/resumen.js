@@ -2,12 +2,13 @@
 import {
   docsSisgen, docsSii, rangosCaf, xmlOtrosMeses, xmlOtrosMesesPorSucursal, resumenSii, sincronizacionSii, errorSii, foliosExternos, huellaDatos,
   sucursalesConLectura, ultimoFolioUsado, registradosEnOtroMes, registradosEnSuMes, enBlancoConSiiEnSuMes, enviosSii, resultadosEnvioPeriodo, respaldosDocumentos,
-  foliosEnOtrosPeriodos, ultimaVentaSucursales, listarEmpresas,
+  foliosEnOtrosPeriodos, ultimaVentaSucursales, listarEmpresas, sucursalesConAgenteActivo,
 } from '../../db.js';
 import { medir } from '../../lentitud.js';
 import { TIPOS_A_CUADRAR, NOMBRES_SII } from '../sisgen/tipos.js';
 import { alertasVencimiento, marcarFoliosVencidos, marcarDocumentosVencidos } from '../sii/vigenciaCaf.js';
 import { cuadrar } from './motor.js';
+import { quitarSucursalesRepetidas, alertaRepetida } from './sucursalesRepetidas.js';
 import { estadoAgente } from '../../agentes.js';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -55,10 +56,13 @@ function calcularCuadraturaSinMedir(rut, periodo) {
   const sinc = sincronizacionSii(rut, periodo);
   const otrosMeses = xmlOtrosMeses(rut, periodo);
   const respaldos = respaldosDocumentos(rut);
-  const docs = ajustarOtrosMeses(rut, periodo, docsSisgen(rut, periodo), otrosMeses, xmlOtrosMesesPorSucursal(rut, periodo))
+  const ajustados = ajustarOtrosMeses(rut, periodo, docsSisgen(rut, periodo), otrosMeses, xmlOtrosMesesPorSucursal(rut, periodo))
     .map((d) => ((d.en_blanco || d.sin_xml) && respaldos.has(`${d.tipo_sisgen}-${d.folio}`) ? { ...d, respaldo: { ...respaldos.get(`${d.tipo_sisgen}-${d.folio}`), tipoSisgen: d.tipo_sisgen } } : d));
+  // La misma sucursal conectada dos veces: sus documentos idénticos se cuentan una sola vez
+  const { docs, repetidas } = quitarSucursalesRepetidas(ajustados, sucursalesConAgenteActivo(rut));
   const resultado = cuadrar(docs, docsSii(rut, periodo), {
-    rangos: rangosCaf(rut),
+    // Los folios (CAF) de la copia son de la sucursal que se conserva
+    rangos: rangosCaf(rut).map((r) => { const c = repetidas.find((x) => x.sucursal === r.sucursal); return c ? { ...r, sucursal: c.original } : r; }),
     xmlOtrosMeses: otrosMeses,
     resumenSii: resumenSii(rut, periodo),
     foliosExternos: foliosExternos(rut, periodo),
@@ -67,6 +71,7 @@ function calcularCuadraturaSinMedir(rut, periodo) {
     // Con el RCV sincronizado, todo tipo tributario se considera consultado al SII
     ...(sinc ? { tiposConsultados: TIPOS_A_CUADRAR } : {}),
   });
+  resultado.alertas.push(...repetidas.map(alertaRepetida));
   for (const a of resultado.alertas) {
     if (a.codigo === 'FOLIO_OTRO_MES') detallarOtroMes(a, foliosEnOtrosPeriodos(rut, a.tipoSii, a.folio, a.folioHasta ?? a.folio, periodo));
   }
@@ -87,7 +92,8 @@ function calcularCuadraturaSinMedir(rut, periodo) {
   const ventasNoConectadas = marcarVentasNoConectadas(resultado.alertas, cafs);
   // Sucursales que aún no envían sus ventas del mes: mientras falten, el total del mes no se compara con el SII
   // (una diferencia grande por una sucursal sin sincronizar solo asusta al cliente)
-  const sucursalesPendientes = sucursalesSinVentas(rut, periodo, hoy);
+  // (la copia de una sucursal repetida ya no envía nada: no se espera)
+  const sucursalesPendientes = sucursalesSinVentas(rut, periodo, hoy).filter((x) => !repetidas.some((r) => r.sucursal === x.nombre));
   if (sucursalesPendientes.length) {
     const nombres = listaNombres(sucursalesPendientes.map((x) => x.nombre));
     for (const a of resultado.alertas) {
